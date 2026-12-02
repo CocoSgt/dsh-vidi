@@ -27,6 +27,7 @@ await check('a pause in the middle of a sentence does not start a new paragraph;
   assert.equal(breakBefore([l(4514.6, 4518, '让他少一点遗憾。'), l(4518, 4519.6, '而这也是我的心愿。')], l(4527.6, 4529.6, '相信大家看完刚才的短片都会')), false)
   assert.equal(breakBefore([l(4514.6, 4518, '让他少一点遗憾。', ''), l(4518, 4519.6, '而这也是我的心愿。', '')], l(4527.6, 4529.6, '相信大家看完刚才的短片都会', '')), true)
   assert.equal(breakBefore([l(4514.6, 4518, '让他少一点遗憾。')], l(4560, 4562, '下一段')), true, 'a long silence ends the turn')
+  assert.equal(breakBefore([l(1, 2, '那时候的 VR，'), l(2, 3, '画面是模糊的，', '')], l(3, 4, '字也看不清。')), false, 'an unlabelled line stays in its turn')
   assert.equal(breakBefore(cur, l(4546.2, 4547.2, '和家人。', '主持人')), true)
   assert.ok(endsSentence('Space Pro。') && endsSentence('Really?') && endsSentence('“好。”') && !endsSentence('U.S') && !endsSentence('version 2.'))
 })

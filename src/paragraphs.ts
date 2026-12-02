@@ -15,11 +15,13 @@ export interface ParaLine { start: number; end: number; src: string; speaker?: s
 export function breakBefore(cur: ParaLine[], line: ParaLine): boolean {
   const prev = cur.at(-1)
   if (!prev) return false
-  if (line.speaker !== prev.speaker) return true
   // A long silence (a film, music) ends the block, so it can sit in its place between them.
   if (line.start - prev.end >= 20) return true
+  // The speaker of the turn so far (a line recognition left unlabelled belongs to the turn it sits in).
+  const who = [...cur].reverse().find(x => x.speaker)?.speaker
+  if (who && line.speaker && line.speaker !== who) return true
   // Speakers known: a turn is one block, however long (its sentences go on lines of their own).
-  if (line.speaker) return false
+  if (who || line.speaker) return false
   const chars = cur.reduce((n, x) => n + x.src.length, 0)
   const secs = line.end - cur[0]!.start
   if (chars > PARA.hard || secs > PARA.hardSec) return true
