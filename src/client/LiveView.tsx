@@ -916,7 +916,7 @@ export function LiveView(props: LiveViewInjected) {
                     {p.speaker && <b>{speakerName(p.speaker)}</b>}
                     <button className="ts" onClick={() => player.current?.seek(p.start)}>{CLOCK(p.start)}</button>
                   </header>
-                  {readLangs.filter(l => p.texts[l]).map((l, k) => <p key={l} className={k === 0 ? 'src' : 'tr'}>{p.texts[l]}</p>)}
+                  {readLangs.filter(l => p.texts[l]).map((l, k) => <p key={l} className={k === 0 ? 'dshl-src' : 'dshl-tr'}>{p.texts[l]}</p>)}
                 </section>
               ))}
             </div>
@@ -1083,7 +1083,7 @@ export function LiveView(props: LiveViewInjected) {
               ]} />
             <div className="dshl-done">
               <span className={`dshl-pill ${job.status === 'running' && !job.message && !job.vod ? 'live' : ''}`}>
-                {job.status === 'running' && !job.message && !job.vod && <i className="dot" />}{statusText}
+                {job.status === 'running' && !job.message && !job.vod && <i className="dshl-dot" />}{statusText}
               </span>
               {statusDetail && <span className="dshl-time">{statusDetail}</span>}
               {job.danmaku && (
@@ -1136,7 +1136,7 @@ function SubsButton(props: { state: 'off' | 'running' | 'paused' | 'done'; at: n
   if (state === 'running') return (
     <button className="dshl-subsbtn running" onClick={onPause} title={t('subs.pause.tip').replace('{t}', CLOCK(at))}
       style={{ ['--p' as string]: `${pct ?? 0}%` }}>
-      <i className="dot" /><span className="pz"><Icon.pause /></span>
+      <i className="dshl-dot" /><span className="pz"><Icon.pause /></span>
       <span className="now">{pct !== undefined ? t('subs.progress').replace('{p}', String(pct)) : t('subs.progressLive').replace('{t}', CLOCK(at))}</span>
       <span className="short">{pct !== undefined ? `${pct}%` : CLOCK(at)}</span>
       <span className="act">{t('subs.pause')}</span>
@@ -1430,7 +1430,7 @@ function GlossaryPanel(props: { jobId: string; terms: Term[]; targets: string[];
         <div className="term" key={term.src}>
           <div className="line">
             <b>{term.src}</b>
-            {targets.map(l => term.tr[l] && term.tr[l] !== term.src ? <span key={l} className="tr">{term.tr[l]}</span> : null)}
+            {targets.map(l => term.tr[l] && term.tr[l] !== term.src ? <span key={l} className="dshl-tr">{term.tr[l]}</span> : null)}
             {term.origin === 'user' && <span className="tag">{t('gl.pinned')}</span>}
             <span className="grow" />
             <button className="ghost" title={t('gl.edit')} onClick={() => { setEditing(term.src); setDraft({ src: term.src, tr: { ...term.tr }, aliases: (term.aliases ?? []).join(', ') }) }}>✎</button>

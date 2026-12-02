@@ -227,7 +227,7 @@ export function VoiceMaker(props: {
         <button className="ghost x" onClick={() => { if (rec) void stop('cancel'); onClose() }} title={t('login.close')}><Icon.close /></button>
         <h3>{t('dub.makeTitle')}</h3>
         {!voices.clone.length ? <p>{t('dub.noClone')}</p> : <>
-          <div className="dshl-seg src">
+          <div className="dshl-seg dshl-voicesrc">
             {(['mic', 'file', 'video'] as Source[]).filter(s => s !== 'video' || jobId).map(s => (
               <button key={s} className={source === s ? 'on' : ''} onClick={() => pickSource(s)}>{t(`dub.src.${s}` as LiveKey)}</button>
             ))}
@@ -238,13 +238,13 @@ export function VoiceMaker(props: {
             {mics.length > 1 && <div className="row"><span>{t('dev.audio')}</span><Pick value={mic} onChange={setMic} options={mics.map(m => ({ value: m.id, label: m.name }))} /></div>}
             {rec ? (
               <div className="recbar">
-                <span className="dot" />
+                <span className="dshl-dot" />
                 <span className="sec">{rec.sec.toFixed(0)}″</span>
                 <span className="meter"><i style={{ width: `${Math.min(100, rec.level * 140)}%` }} /></span>
                 <button className="dshl-btn primary" disabled={rec.state !== 'recording'} onClick={() => void stop('stop')}>{t('dub.recStop')}</button>
               </div>
             ) : (
-              <button className="dshl-btn primary rec" onClick={() => void startRec()}><span className="dot" />{sample ? t('dub.recAgain') : t('dub.recStart')}</button>
+              <button className="dshl-btn primary rec" onClick={() => void startRec()}><span className="dshl-dot" />{sample ? t('dub.recAgain') : t('dub.recStart')}</button>
             )}
           </>}
           {source === 'file' && <>

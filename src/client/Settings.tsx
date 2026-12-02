@@ -186,7 +186,7 @@ export function Settings(props: {
 
   return (
     <div className="dshl-pick" ref={box}>
-      <button className={`dshl-ctl icon ${open ? 'on' : ''} ${update?.newer ? 'dot' : ''}`} onClick={() => onOpen(!open)} title={update?.newer ? t('upd.available').replace('{v}', update.latest ?? '') : t('in.settings')} aria-expanded={open}><Icon.gear /></button>
+      <button className={`dshl-ctl icon ${open ? 'on' : ''} ${update?.newer ? 'dshl-dot' : ''}`} onClick={() => onOpen(!open)} title={update?.newer ? t('upd.available').replace('{v}', update.latest ?? '') : t('in.settings')} aria-expanded={open}><Icon.gear /></button>
       {open && (
         <div className="dshl-pop settings right">
           <div className="srow col">

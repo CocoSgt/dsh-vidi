@@ -90,7 +90,7 @@ export function SubtitleOverlay({ texts, style, draft }: { texts: LineTexts; sty
     <div ref={box} className="dshl-sub" data-pos={style.position} style={{ ...edge, ['--subbg' as string]: String(style.bg) }}>
       {rows.map((l, i) => (
         <div key={l.key}>
-          <span className={`${i === 0 ? 'tgt' : 'src'} ${l.key === 'src' && draft ? 'draft' : ''} ${l.key.startsWith('site:') ? 'site' : ''}`} style={{ fontSize: `${l.size}cqw` }}>
+          <span className={`${i === 0 ? 'tgt' : 'dshl-src'} ${l.key === 'src' && draft ? 'draft' : ''} ${l.key.startsWith('site:') ? 'site' : ''}`} style={{ fontSize: `${l.size}cqw` }}>
             {lines(texts[l.key]!.trim(), l.size, i === 0 ? 600 : 400).map((ln, k) => <Fragment key={k}>{k > 0 && <br />}{ln}</Fragment>)}
           </span>
         </div>

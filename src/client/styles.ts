@@ -129,8 +129,8 @@ const CSS = `
   background: var(--l1); color: var(--muted); font-size: 13px; cursor: pointer; }
 .dshl-ctl.icon { width: 40px; padding: 0; }
 .dshl-ctl.icon svg { width: 18px; height: 18px; }
-.dshl-ctl.icon.dot { position: relative; }
-.dshl-ctl.icon.dot::after { content: ''; position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 2px var(--bg); }
+.dshl-ctl.icon.dshl-dot { position: relative; }
+.dshl-ctl.icon.dshl-dot::after { content: ''; position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 2px var(--bg); }
 .dshl-ctl:hover, .dshl-ctl.on { background: var(--hover); color: var(--ink); }
 
 .dshl-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 20px 0; padding: 9px 14px; border: 1px solid var(--line); border-radius: 10px;
@@ -319,7 +319,7 @@ html[data-platform='darwin'] .dshl.page .dshl-top :is(button, input, label, a, .
 .dshl-sub span { display: inline; padding: .08em .45em; border-radius: .22em; background: rgba(0,0,0,var(--subbg,.62)); color: #fff; line-height: 1.55;
   box-decoration-break: clone; -webkit-box-decoration-break: clone; text-shadow: 0 1px 2px rgba(0,0,0,.45); }
 .dshl-sub .tgt { font-weight: 600; letter-spacing: .01em; }
-.dshl-sub .src { color: #e8e8e8; }
+.dshl-sub .dshl-src { color: #e8e8e8; }
 .dshl-sub .draft { color: #b8b8b8; font-style: italic; }
 .dshl-sub div + div { margin-top: .3em; }
 /* A line that wraps is split into even halves, not a full line and one orphaned character. */
@@ -380,7 +380,7 @@ html[data-platform='darwin'] .dshl.page .dshl-top :is(button, input, label, a, .
   background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
 .dshl-subsbtn:hover { filter: brightness(1.08); }
 .dshl-subsbtn.running { background: linear-gradient(to right, rgba(127,176,255,.45) var(--p, 0%), rgba(255,255,255,.14) var(--p, 0%)); font-weight: 500; }
-.dshl-subsbtn.running .dot { width: 7px; height: 7px; border-radius: 50%; background: #ff5a5f; animation: dshl-pulse 1.6s ease-in-out infinite; }
+.dshl-subsbtn.running .dshl-dot { width: 7px; height: 7px; border-radius: 50%; background: #ff5a5f; animation: dshl-pulse 1.6s ease-in-out infinite; }
 .dshl-subsbtn.running .act, .dshl-subsbtn .short { display: none; }
 @container (max-width: 640px) { .dshl-subsbtn .now { display: none; } .dshl-subsbtn.running:not(:hover) .short { display: inline; } }
 .dshl-subsbtn.running:hover .now { display: none; }
@@ -389,7 +389,7 @@ html[data-platform='darwin'] .dshl.page .dshl-top :is(button, input, label, a, .
 .dshl-subsbtn .pz svg { display: block; width: 15px; height: 15px; }
 .dshl-subsbtn .pz.on { display: inline-flex; }
 /* Hover on a running one: the pause sign stands where the pulsing dot was. */
-.dshl-subsbtn.running:hover .dot { display: none; }
+.dshl-subsbtn.running:hover .dshl-dot { display: none; }
 .dshl-subsbtn.running:hover .pz { display: inline-flex; }
 @container (max-width: 520px) { .dshl-subsbtn { margin: 0 2px; padding: 0 9px; } }
 .dshl-starter { position: relative; display: inline-flex; }
@@ -514,9 +514,9 @@ html[data-platform='darwin'] .dshl.page .dshl-top :is(button, input, label, a, .
 /* Making a voice (dialog) */
 .dshl-voicemaker { width: min(440px, 100%) !important; text-align: left !important; }
 .dshl-voicemaker h3 { text-align: center; }
-.dshl-voicemaker .src { display: flex; width: 100%; margin: 6px 0 14px; }
-.dshl-voicemaker .src button { flex: 1; }
-.dshl-voicemaker .src button.on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.dshl-voicemaker .dshl-voicesrc { display: flex; width: 100%; margin: 6px 0 14px; }
+.dshl-voicemaker .dshl-voicesrc button { flex: 1; }
+.dshl-voicemaker .dshl-voicesrc button.on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .dshl-voicemaker .lead { margin: 0 0 10px; text-align: left; }
 .dshl-voicemaker .read { margin: 0 0 14px; padding: 12px 14px; border-radius: 10px; background: var(--l1); color: var(--ink); font-size: 15px; line-height: 1.75; }
 .dshl-voicemaker .row { display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 10px; margin: 0 0 10px; color: var(--muted); font-size: 13px; }
@@ -525,9 +525,9 @@ html[data-platform='darwin'] .dshl.page .dshl-top :is(button, input, label, a, .
 .dshl-voicemaker .dshl-input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 13.5px; resize: vertical; outline: 0; box-sizing: border-box; }
 .dshl-voicemaker .dshl-input:focus { border-color: var(--accent); }
 .dshl-voicemaker > .dshl-btn { width: 100%; height: 40px; }
-.dshl-voicemaker .rec .dot, .dshl-voicemaker .recbar .dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; }
+.dshl-voicemaker .rec .dshl-dot, .dshl-voicemaker .recbar .dshl-dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; }
 .dshl-voicemaker .recbar { display: flex; align-items: center; gap: 10px; height: 40px; }
-.dshl-voicemaker .recbar .dot { background: var(--live); animation: dshl-pulse 1.4s ease-in-out infinite; }
+.dshl-voicemaker .recbar .dshl-dot { background: var(--live); animation: dshl-pulse 1.4s ease-in-out infinite; }
 .dshl-voicemaker .recbar .sec { width: 30px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .dshl-voicemaker .recbar .meter { flex: 1; height: 6px; overflow: hidden; border-radius: 999px; background: var(--l2); }
 .dshl-voicemaker .recbar .meter i { display: block; height: 100%; border-radius: inherit; background: var(--ok); transition: width .1s; }
@@ -621,7 +621,7 @@ body > .dshl-menu { z-index: 2147483002; }
 .dshl-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--track); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1; }
 .dshl-pill.live { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
 .dshl-pill.warn { background: color-mix(in srgb, var(--live) 10%, transparent); color: var(--live); }
-.dshl-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: dshl-pulse 1.6s ease-in-out infinite; }
+.dshl-pill .dshl-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: dshl-pulse 1.6s ease-in-out infinite; }
 .dshl-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .dshl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 550; }
 .dshl-usage { position: relative; flex: none; }
@@ -673,8 +673,8 @@ body > .dshl-menu { z-index: 2147483002; }
 .dshl-read header b { color: var(--ink); font-weight: 600; }
 .dshl-read header .ts { padding: 0; border: 0; background: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .dshl-read p { margin: 0 0 4px; font-size: 14px; line-height: 1.75; }
-.dshl-read p.src { color: var(--ink); }
-.dshl-read p.tr { color: var(--muted); }
+.dshl-read p.dshl-src { color: var(--ink); }
+.dshl-read p.dshl-tr { color: var(--muted); }
 
 /* Glossary (kept by the model) */
 .dshl-gl2 { display: grid; align-content: start; gap: 2px; margin: 0 -8px; }
@@ -682,8 +682,8 @@ body > .dshl-menu { z-index: 2147483002; }
 .dshl-gl2 .term:hover { background: var(--hover); }
 .dshl-gl2 .line { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13.5px; }
 .dshl-gl2 .line b { font-weight: 600; }
-.dshl-gl2 .line .tr { color: var(--muted); }
-.dshl-gl2 .line .tr::before { content: '→ '; color: var(--faint); }
+.dshl-gl2 .line .dshl-tr { color: var(--muted); }
+.dshl-gl2 .line .dshl-tr::before { content: '→ '; color: var(--faint); }
 .dshl-gl2 .line button.ghost { width: 24px; height: 24px; opacity: 0; }
 .dshl-gl2 .term:hover .line button.ghost { opacity: 1; }
 .dshl-gl2 .tag { padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: 11px; }
