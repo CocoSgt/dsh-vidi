@@ -13,6 +13,7 @@ export function subtitleText(text: string): string {
   return t
 }
 
+import { breakBefore } from './paragraphs.ts'
 import type { Cue } from './types.ts'
 
 export type ExportFormat = 'srt' | 'vtt' | 'txt' | 'md'
@@ -33,13 +34,12 @@ const clock = (s: number) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`
 }
 
-/** Group cues into readable paragraphs: break on a pause > 2.5 s or after ~45 s. */
+/** Group cues into readable paragraphs (see breakBefore: a new speaker, or a sentence end after a pause or a long run). */
 function paragraphs(cues: Cue[]): Cue[][] {
   const out: Cue[][] = []
   let cur: Cue[] = []
   for (const c of cues) {
-    const prev = cur.at(-1)
-    if (prev && (c.speaker !== prev.speaker || c.start - prev.end > 2.5 || c.end - cur[0]!.start > 45)) { out.push(cur); cur = [] }
+    if (breakBefore(cur, c)) { out.push(cur); cur = [] }
     cur.push(c)
   }
   if (cur.length) out.push(cur)

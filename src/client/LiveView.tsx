@@ -1,4 +1,5 @@
 import { Pick } from './Pick.tsx'
+import { breakBefore } from '../paragraphs.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { frameStore, onOpenRequest } from './bus.ts'
@@ -673,7 +674,7 @@ export function LiveView(props: LiveViewInjected) {
       return acc + sep + piece
     }, '')
   }
-  // Consecutive lines of one speaker become a paragraph (new paragraph on a long pause or when it gets long).
+  // Consecutive lines of one speaker become a paragraph; it ends only where a sentence ends (after a pause or when long).
   const paragraphs = useMemo(() => {
     const out: { speaker?: string; start: number; cues: CueLike[]; texts: Record<string, string> }[] = []
     let cur: CueLike[] = []
@@ -685,8 +686,7 @@ export function LiveView(props: LiveViewInjected) {
       cur = []
     }
     for (const c of cues.filter(x => x.final && x.src)) {
-      const prev = cur.at(-1)
-      if (prev && (c.speaker !== prev.speaker || c.start - prev.end > 2.5 || cur.reduce((n, x) => n + x.src.length, 0) > 320)) flush()
+      if (breakBefore(cur, c)) flush()
       cur.push(c)
     }
     flush()
