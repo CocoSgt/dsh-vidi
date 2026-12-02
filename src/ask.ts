@@ -20,6 +20,7 @@ const caps = new Map<string, number>()
 export interface AskOptions {
   system: string
   text: string
+  /** One picture, or several in order. */
   image?: unknown
   /** Room for the answer itself; thinking models get more on top. */
   maxTokens: number
@@ -107,7 +108,7 @@ async function once(handle: LlmHandle, o: AskOptions & { provider: string; model
   }
   const it = handle.stream({
     provider: o.provider, model: o.model, system: o.system, maxTokens: o.maxTokens, purpose: o.purpose, signal: ac.signal,
-    messages: [createUserMessage({ content: [...(o.image ? [o.image as never] : []), { type: 'text', text: o.text }], source: { kind: 'plugin', plugin: 'dsh-vidi' } })],
+    messages: [createUserMessage({ content: [...(Array.isArray(o.image) ? o.image : o.image ? [o.image] : []) as never[], { type: 'text', text: o.text }], source: { kind: 'plugin', plugin: 'dsh-vidi' } })],
   })[Symbol.asyncIterator]()
   const asm = new BlockAssembler()
   let cut = false, thought = false

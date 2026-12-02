@@ -1,5 +1,5 @@
 import { Pick } from './Pick.tsx'
-import { breakBefore } from '../paragraphs.ts'
+import { breakBefore, interludeLine } from '../paragraphs.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { frameStore, onOpenRequest } from './bus.ts'
@@ -36,6 +36,7 @@ interface Summary {
   spoken?: string
   hls?: string; height?: number; heights?: number[]
   reconnecting?: { since: number; tries: number }
+  interludes?: { from: number; to: number; text?: string }[]
   danmaku?: { state: 'connecting' | 'on' | 'retrying' | 'off' | 'error'; count: number; login: boolean; error?: string }
 }
 interface Usage {
@@ -693,18 +694,23 @@ export function LiveView(props: LiveViewInjected) {
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cues, readable.join(',')])
+  // Stretches with no speech (a film, music) sit between the paragraphs, in their place.
+  const interludes = job?.interludes ?? []
+  const readItems = useMemo(() => [...paragraphs.map(p => ({ at: p.start, p })), ...interludes.map(g => ({ at: g.from, g }))].sort((a, b) => a.at - b.at),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [paragraphs, JSON.stringify(interludes)])
   /** Reading view as plain text (speaker and time, then each chosen language), for pasting anywhere. */
-  const copyRead = () => void navigator.clipboard.writeText(paragraphs.map(p => [
-    `${p.speaker ? `${speakerName(p.speaker)} · ` : ''}${CLOCK(p.start)}`,
-    ...readLangs.filter(l => p.texts[l]).map(l => p.texts[l]!),
-  ].join('\n')).join('\n\n'))
+  const copyRead = () => void navigator.clipboard.writeText(readItems.map(x => 'g' in x && x.g ? interludeLine(x.g) : 'p' in x && x.p ? [
+    `${x.p.speaker ? `${speakerName(x.p.speaker)} · ` : ''}${CLOCK(x.p.start)}`,
+    ...readLangs.filter(l => x.p!.texts[l]).map(l => x.p!.texts[l]!),
+  ].join('\n') : '').join('\n\n'))
   const [copied, setCopied] = useState(false)
   const copyNow = (fn: () => void) => { fn(); setCopied(true); setTimeout(() => setCopied(false), 1500) }
   const downloadMd = () => {
-    const md = [`# ${job?.title ?? 'Transcript'}`, '', ...paragraphs.flatMap(p => [
-      `**${p.speaker ? `${speakerName(p.speaker)} · ` : ''}${CLOCK(p.start)}**`, '',
-      ...readLangs.filter(l => p.texts[l]).flatMap((l, i) => [i === 0 ? p.texts[l]! : `> ${p.texts[l]}`, '']),
-    ])].join('\n')
+    const md = [`# ${job?.title ?? 'Transcript'}`, '', ...readItems.flatMap(x => 'g' in x && x.g ? [`*${interludeLine(x.g)}*`, ''] : 'p' in x && x.p ? [
+      `**${x.p.speaker ? `${speakerName(x.p.speaker)} · ` : ''}${CLOCK(x.p.start)}**`, '',
+      ...readLangs.filter(l => x.p!.texts[l]).flatMap((l, i) => [i === 0 ? x.p!.texts[l]! : `> ${x.p!.texts[l]}`, '']),
+    ] : [])].join('\n')
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }))
     a.download = `${(job?.title ?? 'transcript').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80)}.md`
@@ -910,7 +916,11 @@ export function LiveView(props: LiveViewInjected) {
             <div className="dshl-read">
               {paragraphs.length === 0 && <div className="dshl-muted pad">{emptyLines}</div>}
               {paragraphs.some(p => p.speaker) && <p className="dshl-muted small">{t('tr.speakers.tip')}</p>}
-              {paragraphs.map((p, i) => (
+              {readItems.map((x, i) => 'g' in x && x.g ? (
+                <section key={`g${i}`} className="dshl-interlude">
+                  <button className="ts" onClick={() => player.current?.seek(x.g!.from)}>{interludeLine(x.g)}</button>
+                </section>
+              ) : 'p' in x && x.p ? ((p) => (
                 <section key={i} className={p.cues.some(c => c.id === activeId) ? 'active' : ''}>
                   <header>
                     {p.speaker && <b>{speakerName(p.speaker)}</b>}
@@ -918,7 +928,7 @@ export function LiveView(props: LiveViewInjected) {
                   </header>
                   {readLangs.filter(l => p.texts[l]).map((l, k) => <p key={l} className={k === 0 ? 'dshl-src' : 'dshl-tr'}>{p.texts[l]}</p>)}
                 </section>
-              ))}
+              ))(x.p) : null)}
             </div>
           )}
         </div>

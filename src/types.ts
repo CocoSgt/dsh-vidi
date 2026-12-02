@@ -111,6 +111,16 @@ export interface JobSummary extends JobOptions {
   spoken?: string
   /** Live stream lost: getting it back, and since when (ms); the recording carries on where it left off. */
   reconnecting?: { since: number; tries: number }
+  /** Stretches with no speech (a film, music, a performance), with a line saying what was shown. */
+  interludes?: Interlude[]
   /** Bilibili live: danmaku being recorded next to the stream. */
   danmaku?: import('./danmaku.ts').DanmakuState
+}
+
+/** A stretch of the video with no speech (≥ 20 s): a film, music, a performance. */
+export interface Interlude {
+  from: number
+  to: number
+  /** What was shown, one short line (written by the subtitle model; absent until then, or without a model). */
+  text?: string
 }

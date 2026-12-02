@@ -675,6 +675,8 @@ body > .dshl-menu { z-index: 2147483002; }
 .dshl-read p { margin: 0 0 4px; font-size: 14px; line-height: 1.75; }
 .dshl-read p.dshl-src { color: var(--ink); }
 .dshl-read p.dshl-tr { color: var(--muted); }
+.dshl-read .dshl-interlude .ts { padding: 6px 10px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--muted); font-size: 12.5px; text-align: left; cursor: pointer; }
+.dshl-read .dshl-interlude .ts:hover { color: var(--ink); border-color: var(--accent); }
 
 /* Glossary (kept by the model) */
 .dshl-gl2 { display: grid; align-content: start; gap: 2px; margin: 0 -8px; }

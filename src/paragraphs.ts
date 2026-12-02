@@ -22,3 +22,14 @@ export function breakBefore(cur: ParaLine[], line: ParaLine): boolean {
   if (!endsSentence(prev.src)) return false
   return line.start - prev.end > PARA.pause || chars > PARA.soft || secs > PARA.softSec
 }
+
+/** A stretch with no speech as one transcript line: its time, length, and what was shown when known. */
+export function interludeLine(g: { from: number; to: number; text?: string }): string {
+  const clock = (s: number) => {
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = Math.floor(s % 60)
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`
+  }
+  const len = Math.round(g.to - g.from)
+  const dur = len >= 60 ? `${Math.floor(len / 60)} 分${len % 60 ? ` ${len % 60} 秒` : ''}` : `${len} 秒`
+  return `〔${clock(g.from)}–${clock(g.to)} · ${dur}没有讲话${g.text ? `：${g.text}` : ''}〕`
+}

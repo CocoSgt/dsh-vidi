@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import { brotliCompressSync, deflateSync } from 'node:zlib'
 import { bilibiliRoom, layout, packet, placed, scrollX, toAss, toDanmaku, toXml, unpack, wbiSign, type Danmaku } from '../src/danmaku.ts'
 import { LiveJob, RECONNECT } from '../src/job.ts'
-import { breakBefore, endsSentence } from '../src/paragraphs.ts'
+import { breakBefore, endsSentence, interludeLine } from '../src/paragraphs.ts'
+import { exportCues } from '../src/export.ts'
 
 let failed = 0
 const check = async (name: string, fn: () => void | Promise<void>) => {
@@ -25,6 +26,18 @@ await check('a pause in the middle of a sentence does not start a new paragraph;
   assert.equal(breakBefore([l(4514.6, 4518, '让他少一点遗憾。'), l(4518, 4519.6, '而这也是我的心愿。')], l(4527.6, 4529.6, '相信大家看完刚才的短片都会')), true)
   assert.equal(breakBefore(cur, l(4546.2, 4547.2, '和家人。', '主持人')), true)
   assert.ok(endsSentence('Space Pro。') && endsSentence('Really?') && endsSentence('“好。”') && !endsSentence('U.S') && !endsSentence('version 2.'))
+})
+
+await check('a stretch with no speech (a film) is found and shown in its place in the transcript', () => {
+  const c = (id: number, start: number, end: number, src: string) => ({ id, start, end, src, final: true, speaker: '俊杰' })
+  const cues = [c(1, 4570, 4586, '接下来就让我们一起来感受一下。'), c(2, 4729, 4735, '最后我简单总结一下。'), c(3, 4736, 4740, '谢谢。')]
+  const job: any = Object.assign(Object.create(LiveJob.prototype), new EventEmitter(), { cues, interludes: [], deps: { dir: mkdtempSync(join(tmpdir(), 'g-')), llm: () => undefined, log() {} }, summary: () => ({}), closing: new AbortController() })
+  job.findInterludes()
+  job.findInterludes()
+  assert.deepEqual(job.interludes, [{ from: 4586, to: 4729 }])
+  assert.equal(interludeLine({ from: 4586, to: 4729, text: '短片：舞者在月亮前起舞' }), '〔1:16:26–1:18:49 · 2 分 23 秒没有讲话：短片：舞者在月亮前起舞〕')
+  const md = exportCues(cues as never, ['src'], 'md', '', job.interludes)
+  assert.ok(md.indexOf('感受一下') < md.indexOf('〔1:16:26') && md.indexOf('〔1:16:26') < md.indexOf('总结一下'), md)
 })
 
 await check('a live room link gives its room number (and nothing else does)', () => {

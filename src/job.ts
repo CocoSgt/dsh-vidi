@@ -13,7 +13,8 @@ import { translateBatch, type LlmHandle } from './translate.ts'
 import { fetchSiteSubs, loadSiteSubs, type SiteCue, type SiteTrack } from './sitesubs.ts'
 import type { Translator } from './translate.ts'
 import { drawSubtitles, Restream, type BurnStyle, type RestreamStatus, type Target } from './restream.ts'
-import type { Cue, JobOptions, JobStatus, JobSummary, ProviderCue, SpeechProvider, SubsState } from './types.ts'
+import type { Cue, Interlude, JobOptions, JobStatus, JobSummary, ProviderCue, SpeechProvider, SubsState } from './types.ts'
+import { ask, jsonIn } from './ask.ts'
 import type { UsageMeter } from './usage.ts'
 import { deviceInput, type DeviceChoice } from './devices.ts'
 import { Dubber, dubFilter, wav, type DubSettings, type DubView } from './dub.ts'
@@ -34,6 +35,9 @@ const AHEAD_MAX_LINES = 10
  * `offline` ms once the site says the room is no longer live (Bilibili).
  */
 export const RECONNECT = { wait: 10_000, giveUp: 15 * 60_000, offline: 3 * 60_000, stall: 40_000 }
+
+/** No speech for at least this long (s) is a stretch worth naming in the transcript (a film, music, a performance). */
+export const INTERLUDE_MIN = 20
 
 /** A wait for recognition to catch up that sees no progress for this long ends (ms). */
 const STALL_MS = 6000
@@ -193,6 +197,8 @@ export class LiveJob extends EventEmitter {
   /** Lost live stream being fetched again. */
   private reconnecting?: { since: number; tries: number }
   private danmaku?: BiliDanmaku
+  /** Stretches with no speech, in time order (saved in interludes.json). */
+  interludes: Interlude[] = []
 
   constructor(id: string, readonly opts: JobOptions, private readonly deps: JobDeps) {
     super()
@@ -226,7 +232,7 @@ export class LiveJob extends EventEmitter {
       ingest: this.ingest, vod: this.vod, duration: this.duration, recorded: this.vod ? undefined : this.recordedSec(), preview: this.previewOn, loginBrowser: this.loginBrowser, needsLogin: this.needsLogin,
       hls: this.hlsName, height: this.height, heights: this.heights, restream: this.restream,
       subs: { ...this.subs, ready: this.readyAt(), latency: this.provider?.latency?.() }, usage: this.deps.usage.summary(), site: this.siteTracks, spoken: this.spokenLang(),
-      reconnecting: this.reconnecting, danmaku: this.danmaku ? { ...this.danmaku.view } : undefined,
+      reconnecting: this.reconnecting, danmaku: this.danmaku ? { ...this.danmaku.view } : undefined, interludes: this.interludes,
     }
   }
 
@@ -305,6 +311,8 @@ export class LiveJob extends EventEmitter {
       job.subs = { state: j.subs?.state === 'done' ? 'done' : at > 0 ? 'paused' : 'off', at }
       // Lines saved in the wrong language get their translation again (once: the fix is saved).
       setTimeout(() => job.repairEchoes(), 3000)
+      try { job.interludes = JSON.parse(readFileSync(join(dir, 'interludes.json'), 'utf8')) as Interlude[] } catch {}
+      setTimeout(() => job.findInterludes(), 4000)
       // A recording cut short by a restart still needs its MP4.
       if (!existsSync(join(dir, 'recording.mp4'))) void job.remux()
       return job
@@ -910,6 +918,7 @@ export class LiveJob extends EventEmitter {
     this.emit('cue', cue)
     if (cue.final) {
       this.deps.glossary.notice(cue.src)
+      this.findInterludes()
       // Real-time: a quick per-line translation now, polished a few lines later.
       // Polished mode: no quick pass; the polishing batch fixes and translates.
       // A translation that came back in the speaker's language (live interpretation sometimes echoes it): translate it properly.
@@ -1220,11 +1229,80 @@ export class LiveJob extends EventEmitter {
     return rows
   }
 
+  /**
+   * Stretches of INTERLUDE_MIN seconds or more between two spoken lines: kept, and each gets a short line
+   * saying what was shown (from three frames and the lines around it, when the model sees pictures).
+   */
+  findInterludes(): void {
+    const lines = this.cues.filter(c => c.final && c.src.trim()).sort((a, b) => a.start - b.start)
+    let reach = -Infinity
+    let added = false
+    for (const c of lines) {
+      if (reach > 0 && c.start - reach >= INTERLUDE_MIN && !this.interludes.some(g => g.from < c.start && g.to > reach)) {
+        this.interludes.push({ from: reach, to: c.start })
+        added = true
+      }
+      reach = Math.max(reach, c.end)
+    }
+    if (!added) return
+    this.interludes.sort((a, b) => a.from - b.from)
+    this.saveInterludes()
+    this.emit('state', this.summary())
+    void this.describeInterludes()
+  }
+
+  private describing = false
+  private async describeInterludes(): Promise<void> {
+    if (this.describing) return
+    this.describing = true
+    try {
+      for (const g of this.interludes) {
+        if (g.text || this.closing.signal.aborted) continue
+        const handle = this.deps.llm()
+        if (!handle) return
+        const before = this.cues.filter(c => c.final && c.src && c.end <= g.from + 0.5).slice(-3).map(c => c.src).join(' ')
+        const after = this.cues.filter(c => c.final && c.src && c.start >= g.to - 0.5).slice(0, 2).map(c => c.src).join(' ')
+        const images: unknown[] = []
+        if (handle.image) {
+          for (const f of [0.2, 0.5, 0.8]) {
+            const jpeg = await this.still(g.from + (g.to - g.from) * f)
+            const img = jpeg ? await handle.image(jpeg).catch(() => undefined) : undefined
+            if (img) images.push(img)
+          }
+        }
+        const lang = this.spokenLang()?.split('-')[0] || this.targets()[0] || 'zh'
+        const len = Math.round(g.to - g.from)
+        try {
+          const out = await ask(handle, {
+            system: [
+              `In a transcript of "${this.title ?? 'a video'}", nobody speaks for ${len} seconds. Say what that stretch is, in one short line in ${lang === 'zh' ? 'Chinese (简体中文)' : lang} (at most 30 characters), starting with what it is: e.g. "短片：……", "产品宣传片：……", "音乐表演：……", "现场演示：……", "暖场音乐".`,
+              images.length ? 'The pictures are frames from that stretch, in order; describe what they show.' : 'There are no pictures: go by the lines around it, and keep it general if they do not say.',
+              'Only what is shown or announced; no opinions. Reply with JSON only: {"text":"…"}',
+            ].join('\n'),
+            text: `Before: ${before || '—'}\nAfter: ${after || '—'}`,
+            image: images.length ? images : undefined, maxTokens: 200, purpose: 'interlude', signal: this.closing.signal, tries: 2,
+            log: (m: string) => this.deps.log(`[${this.id}] ${m}`),
+          })
+          const text = jsonIn<{ text?: string }>(out, '{')?.text?.trim()
+          if (text) { g.text = text.slice(0, 60); this.saveInterludes(); this.emit('state', this.summary()) }
+        } catch (err) {
+          this.deps.log(`[${this.id}] interlude ${Math.round(g.from)}s: ${(err as Error).message}`)
+        }
+      }
+    } finally {
+      this.describing = false
+    }
+  }
+
+  private saveInterludes(): void {
+    try { writeFileSync(join(this.deps.dir, 'interludes.json'), JSON.stringify(this.interludes)) } catch {}
+  }
+
   /** Write the default subtitle and transcript set (source, each target, multilingual). */
   private save(): void {
     for (const { name, langs, formats } of defaultExports(this.opts.tgtLangs)) {
       for (const f of formats) {
-        const text = exportCues(this.cues, langs, f, this.title)
+        const text = exportCues(this.cues, langs, f, this.title, this.interludes)
         if (text.trim() && text.trim() !== 'WEBVTT') writeFileSync(join(this.deps.dir, `${f === 'txt' || f === 'md' ? 'transcript' : 'subtitles'}.${name}.${f}`), text)
       }
     }
@@ -1236,7 +1314,7 @@ export class LiveJob extends EventEmitter {
 
   /** On-demand export for the UI (any line selection and format). */
   exportText(langs: string[], format: ExportFormat): string {
-    return exportCues(this.cues, langs, format, this.title)
+    return exportCues(this.cues, langs, format, this.title, this.interludes)
   }
 
   // ── Media helpers for tools and extensions ──

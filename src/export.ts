@@ -13,7 +13,8 @@ export function subtitleText(text: string): string {
   return t
 }
 
-import { breakBefore } from './paragraphs.ts'
+import { breakBefore, interludeLine } from './paragraphs.ts'
+import type { Interlude } from './types.ts'
 import type { Cue } from './types.ts'
 
 export type ExportFormat = 'srt' | 'vtt' | 'txt' | 'md'
@@ -59,7 +60,7 @@ function join(parts: string[]): string {
  * the original only, ['zh'] for one translation, ['zh', 'src'] bilingual,
  * ['zh', 'ja', 'src'] multilingual.
  */
-export function exportCues(cues: Cue[], langs: string[], format: ExportFormat, title = ''): string {
+export function exportCues(cues: Cue[], langs: string[], format: ExportFormat, title = '', interludes: Interlude[] = []): string {
   const rows = cues.filter(c => c.final && lines(c, langs).length)
   // Each line lasts until the next one when only a short gap lies between (no flicker while someone talks).
   const endOf = (i: number) => {
@@ -72,12 +73,15 @@ export function exportCues(cues: Cue[], langs: string[], format: ExportFormat, t
   // Readable transcript: paragraphs with a timestamp, each selected language as its own paragraph block.
   const md = format === 'md'
   const head = md && title ? `# ${title}\n\n` : title ? `${title}\n\n` : ''
-  return head + paragraphs(rows).map(p => {
+  const items: { at: number; text: string }[] = paragraphs(rows).map(p => {
     const who = p[0]!.speaker
     const ts = md ? `**${who ? `${who} · ` : ''}${clock(p[0]!.start)}**` : `[${who ? `${who} ` : ''}${clock(p[0]!.start)}]`
     const blocks = [...new Set(langs.map(l => join(p.map(c => (l === 'src' ? c.src : c.tr?.[l] ?? '').trim()).filter(Boolean))).filter(Boolean))]
-    return md ? `${ts}\n\n${blocks.join('\n\n')}` : `${ts} ${blocks.join('\n')}`
-  }).join('\n\n') + '\n'
+    return { at: p[0]!.start, text: md ? `${ts}\n\n${blocks.join('\n\n')}` : `${ts} ${blocks.join('\n')}` }
+  })
+  // Stretches with no speech, in their place: "〔1:16:25–1:19:10 · 2 分 45 秒没有讲话：短片……〕".
+  for (const g of interludes) items.push({ at: g.from, text: md ? `*${interludeLine(g)}*` : interludeLine(g) })
+  return head + items.sort((a, b) => a.at - b.at).map(x => x.text).join('\n\n') + '\n'
 }
 
 /** The default set written when a job stops. */
