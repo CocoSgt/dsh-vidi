@@ -47,6 +47,9 @@ interface Props {
   /** The site's own subtitle tracks that are switched on (key 'site:<lang>'). */
   siteCues?: Record<string, { start: number; end: number; text: string }[]>
   style: SubStyle
+  /** Subtitles shown on the picture (the page keeps the choice; recording and polishing go on either way). */
+  cc?: boolean
+  onCc?: (on: boolean) => void
   delay: number
   onDelay: (v: number) => void
   showDelay: boolean
@@ -100,7 +103,9 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
   const [volume, setVolume] = useState(1)
   const [now, setNow] = useState(0)
   const [edge, setEdge] = useState(0)
-  const [ccOn, setCcOn] = useState(true)
+  const [ownCc, setOwnCc] = useState(true)
+  const ccOn = props.cc ?? ownCc
+  const setCcOn = (f: (v: boolean) => boolean) => { const v = f(ccOn); setOwnCc(v); props.onCc?.(v) }
   const [full, setFull] = useState(false)
   /** Window-filling fallback when the Fullscreen API is refused (embedded views, automation). */
   const [pageFull, setPageFull] = useState(false)

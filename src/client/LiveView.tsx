@@ -488,12 +488,22 @@ export function LiveView(props: LiveViewInjected) {
   // Live: the picture waits for its subtitles. Real-time waits for the first pass, polished for the
   // polished lines (or the first pass if polishing has stalled for 2.5 min); no delay never waits.
   const [noWait, setNoWait] = useState(false)
+  // Subtitles on the picture or not. Hidden, the picture never waits for them; they are still recognised,
+  // polished and kept for the transcript, notes and downloads. By default a Bilibili live room (Chinese, with
+  // danmaku) opens with them hidden; YouTube and other live streams, and videos, with them shown. Switching
+  // them is remembered for that video.
+  const biliLive = !!job && job.source === 'url' && !job.vod && /^https?:\/\/live\.bilibili\.com\//i.test(job.url)
+  const ccKey = job ? `dsh-live.cc.${job.id}` : ''
+  const ccFor = () => { try { const v = ccKey && localStorage.getItem(ccKey); if (v) return v === '1' } catch {} return !biliLive }
+  const [ccOn, setCcOn] = useState(ccFor)
+  useEffect(() => { setCcOn(ccFor()) }, [job?.id, biliLive])
+  const setCc = (on: boolean) => { setCcOn(on); try { if (ccKey) localStorage.setItem(ccKey, on ? '1' : '0') } catch {} }
   useEffect(() => { setNoWait(false) }, [mode, job?.id])
   const lastPolished = useMemo(() => cues.reduce((m, c) => (c.polished && c.end > m ? c.end : m), 0), [cues])
   useEffect(() => {
     const p = player.current
     if (!p) return
-    const waiting = !!job && job.status === 'running' && !job.vod && mode !== 'live' && subs.state === 'running' && !noWait
+    const waiting = !!job && job.status === 'running' && !job.vod && mode !== 'live' && subs.state === 'running' && !noWait && ccOn
     // Real-time: where the lines are finished (recognition and translation included), not just where audio was read.
     const firstPass = subs.ready ?? subs.at
     const ready = mode === 'polished' ? Math.max(lastPolished, firstPass - 150) : firstPass
@@ -503,7 +513,7 @@ export function LiveView(props: LiveViewInjected) {
     // Go on once there is some room ahead, so playback does not stop and start every few seconds.
     else if (!waiting || ready > now + (mode === 'polished' ? 20 : 4)) p.hold(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [now, subs.at, subs.ready, subs.state, lastPolished, mode, noWait, job?.status])
+  }, [now, subs.at, subs.ready, subs.state, lastPolished, mode, noWait, job?.status, ccOn])
   // Name the conversation after its video once the title is known (once per video).
   useEffect(() => {
     if (!job?.title || !props.onTitle) return
@@ -1012,7 +1022,8 @@ export function LiveView(props: LiveViewInjected) {
               live={job.status === 'running'} vod={job.vod} duration={job.duration} subsAt={subs.state === 'off' ? undefined : subs.at}
               waitingText={job.status === 'resolving' ? statusText : t('player.waiting')}
               preview={job.preview && job.status === 'running' ? `/live/api/preview?jobId=${encodeURIComponent(job.id)}` : undefined}
-              cues={cues} trail={mode === 'live' && !job.vod} siteCues={shownSite} spoken={spokenBase} style={subStyle} delay={job.vod ? delay : mode === 'polished' ? Math.max(delay, 75) : mode === 'live' ? 3 : delay} onDelay={setDelay} showDelay={job.status === 'running' && !job.vod}
+              cues={cues} trail={mode === 'live' && !job.vod} siteCues={shownSite} spoken={spokenBase} style={subStyle} cc={ccOn} onCc={setCc}
+              delay={job.vod ? delay : mode === 'live' || !ccOn ? 3 : mode === 'polished' ? Math.max(delay, 75) : delay} onDelay={setDelay} showDelay={job.status === 'running' && !job.vod}
               onSnapshot={saveSnapshot} onClip={makeClip} onThumb={rememberFrame}
               theater={theater} onTheater={() => setTheater(v => !v)} onTime={setNow} t={t}
               action={subs.state === 'off'
