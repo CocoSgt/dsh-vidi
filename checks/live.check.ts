@@ -106,5 +106,30 @@ else await check('a live stream that drops is fetched again and recorded on: one
   assert.ok(pieces[0]!.at === 0 && Math.abs(pieces[1]!.at - 3) < 0.2, JSON.stringify(pieces))
 })
 
+if (ffmpeg) await check('a recording that hangs (writes nothing new) is restarted and recorded on', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rec-'))
+  Object.assign(RECONNECT, { wait: 200, giveUp: 1500, offline: 1500, stall: 2500 })
+  let fetches = 0, end: { status: string; message?: string } | undefined
+  const part = (d: number) => ({ args: ['-re', '-f', 'lavfi', '-i', `testsrc2=s=320x180:r=25:d=${d}`, '-f', 'lavfi', '-i', `sine=f=440:d=${d}`], video: '0:v', audio: '1:a', vcodec: 'rawvideo' })
+  const job: any = Object.assign(Object.create(LiveJob.prototype), new EventEmitter(), {
+    id: 't', opts: { source: 'url', url: 'https://example.com/live', tgtLangs: [] }, deps: { dir, log() {} }, status: 'running', vod: false,
+    hlsName: 'hls', cues: [], recCache: { at: 0, sec: 0 }, subs: { state: 'off', at: 0 },
+  })
+  job.summary = () => ({})
+  job.setStatus = (status: string, message?: string) => { job.status = status; end = { status, message } }
+  job.resolve = async () => { if (++fetches > 1) throw new Error('offline'); return part(3) }
+  job.spawnFfmpeg(part(60))
+  // Let it write a few segments, then freeze it (like an ffmpeg stuck on a read that never returns).
+  for (let i = 0; i < 50 && job.segments().length < 2; i++) await new Promise(r => setTimeout(r, 100))
+  const stuck = job.ffmpeg
+  stuck.kill('SIGSTOP')
+  for (let i = 0; i < 200 && !end; i++) await new Promise(r => setTimeout(r, 100))
+  try { stuck.kill('SIGKILL') } catch {}
+  assert.deepEqual(end, { status: 'stopped', message: 'ended' })
+  assert.equal(fetches >= 1, true, 'fetched again')
+  assert.match(readFileSync(join(dir, 'hls', 'index.m3u8'), 'utf8'), /#EXT-X-DISCONTINUITY/)
+  assert.match(readFileSync(join(dir, 'ffmpeg.log'), 'utf8'), /no new segment/)
+})
+
 console.log(failed ? `${failed} failed` : 'live: ok')
 process.exit(failed ? 1 : 0)

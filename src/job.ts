@@ -33,7 +33,7 @@ const AHEAD_MAX_LINES = 10
  * again and recorded on into the same recording. Tries every `wait` ms; gives up after `giveUp` ms, or after
  * `offline` ms once the site says the room is no longer live (Bilibili).
  */
-export const RECONNECT = { wait: 10_000, giveUp: 15 * 60_000, offline: 3 * 60_000 }
+export const RECONNECT = { wait: 10_000, giveUp: 15 * 60_000, offline: 3 * 60_000, stall: 40_000 }
 
 /** A wait for recognition to catch up that sees no progress for this long ends (ms). */
 const STALL_MS = 6000
@@ -536,6 +536,22 @@ export class LiveJob extends EventEmitter {
         // The segment just closed: its last moment is now.
         addPiece(join(hls, 'pieces.json'), { at: first.start, wall: Date.now() - first.dur * 1000 })
       }, 300)
+    }
+    // Live: an ffmpeg that stops writing (stuck reading a stream that went quiet or whose address expired) never
+    // exits by itself, so the reconnect below would never start. Nothing new for a while: end it, and it is fetched again.
+    if (live) {
+      let count = this.segments().length, since = Date.now()
+      const watch = setInterval(() => {
+        if (this.ffmpeg !== ff) { clearInterval(watch); return }
+        const n = this.segments().length
+        if (n !== count) { count = n; since = Date.now(); return }
+        if (n > 0 && Date.now() - since > RECONNECT.stall) {
+          clearInterval(watch)
+          this.deps.log(`[${this.id}] recording stalled for ${Math.round((Date.now() - since) / 1000)} s: fetching the stream again`)
+          appendFileSync(join(this.deps.dir, 'ffmpeg.log'), `vidi: no new segment for ${Math.round((Date.now() - since) / 1000)} s, restarting the recording\n`)
+          ff.kill('SIGKILL')
+        }
+      }, 2000)
     }
     // A push source is "waiting" until its first segment lands (the status is set right after this call).
     if (this.opts.source === 'push') {

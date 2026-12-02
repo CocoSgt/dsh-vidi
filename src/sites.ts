@@ -29,10 +29,15 @@ export function installedBrowsers(): { id: string; label: string }[] {
   return BROWSERS.filter(b => existsSync(join(homedir(), b.dir))).map(({ id, label }) => ({ id, label }))
 }
 
-/** Picture for watching at up to `h` lines; prefer H.264 (plays everywhere, copies into HLS without re-encoding). */
+/**
+ * Picture for watching at up to `h` lines; prefer H.264 (plays everywhere, copies into HLS without
+ * re-encoding). Sites name it "avc1" (YouTube) or just "avc" (Bilibili), and some live streams give no
+ * height at all: then H.264 of any size still comes before HEVC, which would have to be re-encoded live and
+ * falls behind the stream.
+ */
 export const watchFormat = (h = 720) => [
-  `bv*[height<=${h}][vcodec^=avc1]+ba[acodec^=mp4a]`, `bv*[height<=${h}][vcodec^=avc1]+ba`, `b[height<=${h}][vcodec^=avc1]`,
-  `b[height<=${h}]`, `bv*[height<=${h}]+ba`, 'b', 'ba',
+  `bv*[height<=${h}][vcodec^=avc]+ba[acodec^=mp4a]`, `bv*[height<=${h}][vcodec^=avc]+ba`, `b[height<=${h}][vcodec^=avc]`,
+  `b[height<=${h}]`, `bv*[height<=${h}]+ba`, 'b[vcodec^=avc]', 'bv*[vcodec^=avc]+ba', 'b', 'ba',
 ].join('/')
 export const WATCH_FORMAT = watchFormat(720)
 
