@@ -13,7 +13,7 @@ export function subtitleText(text: string): string {
   return t
 }
 
-import { breakBefore, interludeLine } from './paragraphs.ts'
+import { breakBefore, interludeLine, sentencesOf } from './paragraphs.ts'
 import type { Interlude } from './types.ts'
 import type { Cue } from './types.ts'
 
@@ -76,8 +76,10 @@ export function exportCues(cues: Cue[], langs: string[], format: ExportFormat, t
   const items: { at: number; text: string }[] = paragraphs(rows).map(p => {
     const who = p[0]!.speaker
     const ts = md ? `**${who ? `${who} · ` : ''}${clock(p[0]!.start)}**` : `[${who ? `${who} ` : ''}${clock(p[0]!.start)}]`
-    const blocks = [...new Set(langs.map(l => join(p.map(c => (l === 'src' ? c.src : c.tr?.[l] ?? '').trim()).filter(Boolean))).filter(Boolean))]
-    return { at: p[0]!.start, text: md ? `${ts}\n\n${blocks.join('\n\n')}` : `${ts} ${blocks.join('\n')}` }
+    // Each language as its own block, one sentence per line.
+    const blocks = [...new Set(langs.map(l => sentencesOf(p.map(c => ({ start: c.start, text: (l === 'src' ? c.src : c.tr?.[l] ?? '').trim() })).filter(x => x.text))
+      .map(x => x.text).join(md ? '  \n' : '\n')).filter(Boolean))]
+    return { at: p[0]!.start, text: md ? `${ts}\n\n${blocks.join('\n\n')}` : `${ts}\n${blocks.join('\n\n')}` }
   })
   // Stretches with no speech, in their place: "〔1:16:25–1:19:10 · 2 分 45 秒没有讲话：短片……〕".
   for (const g of interludes) items.push({ at: g.from, text: md ? `*${interludeLine(g)}*` : interludeLine(g) })

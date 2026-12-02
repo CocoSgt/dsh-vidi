@@ -673,6 +673,8 @@ body > .dshl-menu { z-index: 2147483002; }
 .dshl-read header b { color: var(--ink); font-weight: 600; }
 .dshl-read header .ts { padding: 0; border: 0; background: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .dshl-read p { margin: 0 0 4px; font-size: 14px; line-height: 1.75; }
+.dshl-read .dshl-sents { margin: 0 0 6px; }
+.dshl-read .dshl-sents p { margin: 0 0 2px; }
 .dshl-read p.dshl-src { color: var(--ink); }
 .dshl-read p.dshl-tr { color: var(--muted); }
 .dshl-read .dshl-interlude .ts { padding: 6px 10px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--muted); font-size: 12.5px; text-align: left; cursor: pointer; }

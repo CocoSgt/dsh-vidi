@@ -1,5 +1,5 @@
 import { Pick } from './Pick.tsx'
-import { breakBefore, interludeLine } from '../paragraphs.ts'
+import { breakBefore, interludeLine, sentencesOf } from '../paragraphs.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { frameStore, onOpenRequest } from './bus.ts'
@@ -174,8 +174,7 @@ function History({ t, ui, onOpen }: { t: (k: LiveKey) => string; ui: 'en' | 'zh'
       <div className="hh">{t('hist.title')}</div>
       <div className="hl">
         {items.map(v => (
-          <div key={v.id} role="button" tabIndex={0} className="hi" onClick={() => onOpen(v)} onKeyDown={e => { if (e.key === 'Enter') onOpen(v) }}
-            title={v.live && v.source === 'url' && !v.running && !v.work ? t('hist.goLive') : undefined}>
+          <div key={v.id} role="button" tabIndex={0} className="hi" onClick={() => onOpen(v)} onKeyDown={e => { if (e.key === 'Enter') onOpen(v) }}>
             <span className="th">
               <img src={`/live/api/thumb?jobId=${encodeURIComponent(v.id)}`} alt="" onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden' }} />
               {v.duration ? <span className="dur">{CLOCK(v.duration)}</span> : null}
@@ -189,7 +188,7 @@ function History({ t, ui, onOpen }: { t: (k: LiveKey) => string; ui: 'en' | 'zh'
               <button className="dshl-link stop" disabled={halting === v.id} data-tip={t('hist.stop.tip').replace('{w}', doing(v.work).join('、'))}
                 onClick={e => { e.stopPropagation(); void halt(v) }}>{t(halting === v.id ? 'hist.stopping' : 'hist.stop')}</button>
             </> : v.running ? <span className="chip">{t('hist.running')}</span> : null}
-            {v.live && v.source === 'url' && !v.running && !v.work && <button className="dshl-link replay" onClick={e => { e.stopPropagation(); onOpen(v, true) }}>{t('hist.replay')}</button>}
+            {v.live && v.source === 'url' && !v.running && !v.work && <button className="dshl-link replay" title={t('hist.goLive')} onClick={e => { e.stopPropagation(); onOpen(v, true) }}>{t('hist.liveAgain')}</button>}
           </div>
         ))}
       </div>
@@ -675,7 +674,7 @@ export function LiveView(props: LiveViewInjected) {
       return acc + sep + piece
     }, '')
   }
-  // Consecutive lines of one speaker become a paragraph; it ends only where a sentence ends (after a pause or when long).
+  // A speaker's turn is one block, its sentences one per line (without speakers: blocks end where a sentence ends, after a pause or when long).
   const paragraphs = useMemo(() => {
     const out: { speaker?: string; start: number; cues: CueLike[]; texts: Record<string, string> }[] = []
     let cur: CueLike[] = []
@@ -702,14 +701,15 @@ export function LiveView(props: LiveViewInjected) {
   /** Reading view as plain text (speaker and time, then each chosen language), for pasting anywhere. */
   const copyRead = () => void navigator.clipboard.writeText(readItems.map(x => 'g' in x && x.g ? interludeLine(x.g) : 'p' in x && x.p ? [
     `${x.p.speaker ? `${speakerName(x.p.speaker)} · ` : ''}${CLOCK(x.p.start)}`,
-    ...readLangs.filter(l => x.p!.texts[l]).map(l => x.p!.texts[l]!),
+    ...readLangs.filter(l => x.p!.texts[l]).map(l => sentencesOf(x.p!.cues.map(c => ({ start: c.start, text: (l === 'src' ? c.src : c.tr?.[l] ?? '').trim() })).filter(y => y.text)).map(y => y.text).join('\n')),
   ].join('\n') : '').join('\n\n'))
   const [copied, setCopied] = useState(false)
   const copyNow = (fn: () => void) => { fn(); setCopied(true); setTimeout(() => setCopied(false), 1500) }
   const downloadMd = () => {
     const md = [`# ${job?.title ?? 'Transcript'}`, '', ...readItems.flatMap(x => 'g' in x && x.g ? [`*${interludeLine(x.g)}*`, ''] : 'p' in x && x.p ? [
       `**${x.p.speaker ? `${speakerName(x.p.speaker)} · ` : ''}${CLOCK(x.p.start)}**`, '',
-      ...readLangs.filter(l => x.p!.texts[l]).flatMap((l, i) => [i === 0 ? x.p!.texts[l]! : `> ${x.p!.texts[l]}`, '']),
+      ...readLangs.filter(l => x.p!.texts[l]).flatMap((l, i) => [sentencesOf(x.p!.cues.map(c => ({ start: c.start, text: (l === 'src' ? c.src : c.tr?.[l] ?? '').trim() })).filter(y => y.text))
+        .map(y => (i === 0 ? y.text : `> ${y.text}`)).join('  \n'), '']),
     ] : [])].join('\n')
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }))
@@ -779,11 +779,11 @@ export function LiveView(props: LiveViewInjected) {
   // A device job that got nothing: the screen (Screen Recording) or the camera / microphone.
   const blockedKind = (): AccessKind => { try { const c = JSON.parse(job?.url ?? '{}'); return cams.find(d => d.id === c.video)?.kind === 'screen' ? 'screen' : 'camera' } catch { return 'camera' } }
   // A past video from the list: in its own conversation when that still exists, else here.
-  const openPast = async (v: PastVideo, replay = false) => {
+  // Opening one shows its recording, with its subtitles and notes; a live stream is only joined again (a new recording)
+  // when asked for with the row's button.
+  const openPast = async (v: PastVideo, goLive = false) => {
     setError('')
-    // A live stream picks up live again (a new recording in the same conversation); the recording stays in the list.
-    // One still at work (subtitles running on its recording) opens as it is.
-    if (!replay && v.live && v.source === 'url' && v.url && !v.running && !v.work) {
+    if (goLive && v.live && v.source === 'url' && v.url && !v.running && !v.work) {
       if (v.conversationId !== sessionId && props.onOpenVideo && await props.onOpenVideo(v.conversationId, v.id, v.url)) return
       void start(v.url, 'url')
       return
@@ -926,7 +926,12 @@ export function LiveView(props: LiveViewInjected) {
                     {p.speaker && <b>{speakerName(p.speaker)}</b>}
                     <button className="ts" onClick={() => player.current?.seek(p.start)}>{CLOCK(p.start)}</button>
                   </header>
-                  {readLangs.filter(l => p.texts[l]).map((l, k) => <p key={l} className={k === 0 ? 'dshl-src' : 'dshl-tr'}>{p.texts[l]}</p>)}
+                  {readLangs.filter(l => p.texts[l]).map((l, k) => (
+                    <div key={l} className={`dshl-sents ${k === 0 ? 'dshl-src' : 'dshl-tr'}`}>
+                      {sentencesOf(p.cues.map(c => ({ start: c.start, text: (l === 'src' ? c.src : c.tr?.[l] ?? '').trim() })).filter(x => x.text))
+                        .map((x, i) => <p key={i} className={k === 0 ? 'dshl-src' : 'dshl-tr'}>{x.text}</p>)}
+                    </div>
+                  ))}
                 </section>
               ))(x.p) : null)}
             </div>
