@@ -23,7 +23,8 @@ export interface UpdateResult {
 }
 
 interface PluginManagerLike {
-  listBundles(): Promise<{ name: string; updatable?: boolean }[]>
+  /** `update` says how `updateBundle` can replace a bundle ('registry' for an npm install); absent when it cannot. Older DSH said `updatable: true` instead. */
+  listBundles(): Promise<{ name: string; update?: 'registry' | 'git'; updatable?: boolean }[]>
   updateBundle(name: string, version: string, options?: { requestId?: string }): Promise<{
     result?: { application?: string; error?: { code?: string; diagnostic?: string; message?: string } }
   }>
@@ -64,7 +65,10 @@ export function updateChecker(log: (m: string) => void, manager: () => PluginMan
     } catch (err) {
       error = (err as Error).message
     }
-    try { canInstall = !!(await manager()?.listBundles())?.find(b => b.name === NAME)?.updatable } catch { canInstall = false }
+    try {
+      const me = (await manager()?.listBundles())?.find(b => b.name === NAME)
+      canInstall = me?.update === 'registry' || me?.updatable === true
+    } catch { canInstall = false }
     checkedAt = Date.now()
     running = undefined
     return state()
