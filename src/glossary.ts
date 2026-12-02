@@ -33,7 +33,12 @@ function mentions(text: string, t: Term): boolean {
 
 function readTerms(file?: string): Term[] {
   if (!file || !existsSync(file)) return []
-  try { return JSON.parse(readFileSync(file, 'utf8')) as Term[] } catch { return [] }
+  // Entries written by hand or by an older version may lack fields: give every entry the shape the code expects.
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<Term>[]
+    return (Array.isArray(raw) ? raw : []).filter(t => t && typeof t.src === 'string' && t.src.trim())
+      .map(t => ({ ...t, tr: t.tr && typeof t.tr === 'object' ? t.tr : {}, aliases: Array.isArray(t.aliases) ? t.aliases : [] }) as Term)
+  } catch { return [] }
 }
 
 /**
@@ -101,7 +106,7 @@ export class Glossary {
   /** Text block for polishing and translation prompts. */
   forPrompt(): string {
     return this.terms.slice(-MAX).map(t => {
-      const tr = this.targets.map(l => (t.tr[l] && t.tr[l] !== t.src ? `${l}: ${t.tr[l]}` : '')).filter(Boolean).join('; ')
+      const tr = this.targets.map(l => (t.tr?.[l] && t.tr[l] !== t.src ? `${l}: ${t.tr[l]}` : '')).filter(Boolean).join('; ')
       const aka = t.aliases?.length ? ` (also heard as: ${t.aliases.join(', ')})` : ''
       return `${t.src}${aka}${tr ? ` → ${tr}` : ''}${t.note ? ` — ${t.note}` : ''}`
     }).join('\n')

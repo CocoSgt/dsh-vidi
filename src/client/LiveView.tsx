@@ -940,7 +940,7 @@ export function LiveView(props: LiveViewInjected) {
       )}
 
       {job && view && extPanels.filter(p => p.id === tab).map(p => <div key={p.id} className="dshl-panel dshl-ext"><Guard name={`tab ${p.id}`} message={t('ext.failed')}>{p.render(view)}</Guard></div>)}
-      {tab === 'glossary' && job && <GlossaryPanel jobId={job.id} terms={terms} targets={job.tgtLangs} langName={langName} t={t} onTerms={setTerms} />}
+      {tab === 'glossary' && job && <Guard name="glossary" message={t('ext.failed')}><GlossaryPanel jobId={job.id} terms={terms} targets={job.tgtLangs} langName={langName} t={t} onTerms={setTerms} /></Guard>}
     </>
   )
 
@@ -1445,10 +1445,10 @@ function GlossaryPanel(props: { jobId: string; terms: Term[]; targets: string[];
         <div className="term" key={term.src}>
           <div className="line">
             <b>{term.src}</b>
-            {targets.map(l => term.tr[l] && term.tr[l] !== term.src ? <span key={l} className="dshl-tr">{term.tr[l]}</span> : null)}
+            {targets.map(l => term.tr?.[l] && term.tr[l] !== term.src ? <span key={l} className="dshl-tr">{term.tr[l]}</span> : null)}
             {term.origin === 'user' && <span className="tag">{t('gl.pinned')}</span>}
             <span className="grow" />
-            <button className="ghost" title={t('gl.edit')} onClick={() => { setEditing(term.src); setDraft({ src: term.src, tr: { ...term.tr }, aliases: (term.aliases ?? []).join(', ') }) }}>✎</button>
+            <button className="ghost" title={t('gl.edit')} onClick={() => { setEditing(term.src); setDraft({ src: term.src, tr: { ...(term.tr ?? {}) }, aliases: (term.aliases ?? []).join(', ') }) }}>✎</button>
             <button className="ghost" title={t('in.remove')} onClick={() => void remove(term.src)}><Icon.close /></button>
           </div>
           {(term.aliases?.length || term.note) && (
