@@ -202,7 +202,7 @@ export function registerTools(ctx: Context, host: ToolHost): void {
         const s = job.summary()
         return [
           `Video player beside this conversation: "${s.title ?? s.url}" (${s.vod ? 'video' : 'live stream'}${s.duration ? `, ${CLOCK(s.duration)}` : ''}, ${s.status}).`,
-          `Folder: ${s.dir} — recording (hls/, recording.mp4 when done), original.* when downloaded, cues.jsonl, subtitles.*.srt, transcript.*, frames/, clips/.`,
+          `Folder: ${s.dir} — recording (hls/, recording.mp4 when done), danmaku.jsonl / danmaku.ass / danmaku.xml for a Bilibili live room, original.* when downloaded, cues.jsonl, subtitles.*.srt, transcript.*, frames/, clips/.`,
           `Subtitles: ${s.subs?.state ?? 'off'}${s.subs?.at ? ` up to ${CLOCK(s.subs.at)}` : ''}; lines ${[...s.tgtLangs, 'src'].join(', ')}.`,
           'Use the live_* tools for this video (transcript, subtitles, frame, clip, download). Put new work in the folder above, under ext/<name>/ for your own files.',
         ].join('\n')

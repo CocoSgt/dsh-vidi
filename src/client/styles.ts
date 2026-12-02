@@ -620,6 +620,7 @@ body > .dshl-menu { z-index: 2147483002; }
 .dshl-done { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 32px; font-size: 13px; }
 .dshl-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--track); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1; }
 .dshl-pill.live { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
+.dshl-pill.warn { background: color-mix(in srgb, var(--live) 10%, transparent); color: var(--live); }
 .dshl-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: dshl-pulse 1.6s ease-in-out infinite; }
 .dshl-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .dshl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 550; }

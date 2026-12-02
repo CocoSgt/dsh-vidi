@@ -7,7 +7,8 @@ import { promisify } from 'node:util'
 import { defaultExports, exportCues, subtitleText, type ExportFormat } from './export.ts'
 import type { Glossary } from './glossary.ts'
 import { Polisher } from './polish.ts'
-import { fetchComments, ffmpegInput, LoginRequired, resolveSite, type CookieChoice } from './sites.ts'
+import { fetchComments, ffmpegInput, loginBrowser, LoginRequired, resolveSite, type CookieChoice, type Resolved } from './sites.ts'
+import { addPiece, BiliDanmaku, bilibiliCookies, bilibiliLive, bilibiliRoom, writeDanmakuFiles } from './danmaku.ts'
 import { translateBatch, type LlmHandle } from './translate.ts'
 import { fetchSiteSubs, loadSiteSubs, type SiteCue, type SiteTrack } from './sitesubs.ts'
 import type { Translator } from './translate.ts'
@@ -27,6 +28,13 @@ const FILE_LIKE = /\.(mp4|m4v|mov|mkv|webm|mp3|m4a|aac|wav|flac|ogg)(\?|$)/i
 /** Pace for subtitles: stop reading ahead once recognition or translation is this far behind (seconds / lines). */
 const AHEAD_MAX_SEC = 30
 const AHEAD_MAX_LINES = 10
+/**
+ * A live stream that drops (the streamer's connection, the network, an expired stream address) is fetched
+ * again and recorded on into the same recording. Tries every `wait` ms; gives up after `giveUp` ms, or after
+ * `offline` ms once the site says the room is no longer live (Bilibili).
+ */
+export const RECONNECT = { wait: 10_000, giveUp: 15 * 60_000, offline: 3 * 60_000 }
+
 /** A wait for recognition to catch up that sees no progress for this long ends (ms). */
 const STALL_MS = 6000
 /** How long pausing waits for lines still being translated or polished before leaving them to finish behind it (ms). */
@@ -182,6 +190,9 @@ export class LiveJob extends EventEmitter {
   duration?: number
   private loginBrowser?: string
   private needsLogin?: JobSummary['needsLogin']
+  /** Lost live stream being fetched again. */
+  private reconnecting?: { since: number; tries: number }
+  private danmaku?: BiliDanmaku
 
   constructor(id: string, readonly opts: JobOptions, private readonly deps: JobDeps) {
     super()
@@ -211,10 +222,11 @@ export class LiveJob extends EventEmitter {
     return {
       ...this.opts, id: this.id, status: this.status, message: this.message, title: this.title,
       startedAt: this.startedAt, dir: this.deps.dir, cueCount: this.cues.length,
-      files: existsSync(this.deps.dir) ? readdirSync(this.deps.dir).filter(f => /\.(mp4|m4a|srt|vtt|txt|md|json|jsonl)$/.test(f)) : [],
+      files: existsSync(this.deps.dir) ? readdirSync(this.deps.dir).filter(f => /\.(mp4|m4a|srt|vtt|txt|md|json|jsonl|xml|ass)$/.test(f)) : [],
       ingest: this.ingest, vod: this.vod, duration: this.duration, recorded: this.vod ? undefined : this.recordedSec(), preview: this.previewOn, loginBrowser: this.loginBrowser, needsLogin: this.needsLogin,
       hls: this.hlsName, height: this.height, heights: this.heights, restream: this.restream,
       subs: { ...this.subs, ready: this.readyAt(), latency: this.provider?.latency?.() }, usage: this.deps.usage.summary(), site: this.siteTracks, spoken: this.spokenLang(),
+      reconnecting: this.reconnecting, danmaku: this.danmaku ? { ...this.danmaku.view } : undefined,
     }
   }
 
@@ -314,8 +326,11 @@ export class LiveJob extends EventEmitter {
     }
   }
 
-  /** Turn the job's source into ffmpeg inputs. */
-  private async resolve(): Promise<Input> {
+  /**
+   * Turn the job's source into ffmpeg inputs. `again`: a live stream that dropped, fetched anew (nothing
+   * else about the video is read again); throws when the site no longer has it live.
+   */
+  private async resolve(again = false): Promise<Input> {
     const { url, source } = this.opts
     const net = ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5']
     const q = ['-thread_queue_size', '4096']
@@ -354,10 +369,14 @@ export class LiveJob extends EventEmitter {
       return { args: [...(/^https?:/.test(url) ? net : []), ...q, '-i', url], audio: '0:a:0', video: p.ok && !p.vcodec ? undefined : '0:v:0?', vcodec: p.vcodec }
     }
     // Any yt-dlp site (YouTube, Bilibili, …): one call gives title, live/video, length, stream URLs and the headers they need.
-    const r = await resolveSite(url, this.deps.cookies(), this.deps.log, browser => {
+    const r = await resolveSite(url, again && this.loginBrowser ? this.loginBrowser : this.deps.cookies(), this.deps.log, browser => {
       this.loginBrowser = browser
-      this.emit('state', this.summary())
+      if (!again) this.emit('state', this.summary())
     }, this.height)
+    if (again) {
+      if (!r.isLive) throw new Error('the stream is no longer live')
+      return this.siteInput(r)
+    }
     this.heights = r.heights
     this.title = r.title
     this.vod = !r.isLive
@@ -376,6 +395,12 @@ export class LiveJob extends EventEmitter {
     }
     this.duration = r.duration
     this.loginBrowser = r.cookiesFrom
+    if (r.isLive && bilibiliRoom(url)) void this.startDanmaku(bilibiliRoom(url)!)
+    return this.siteInput(r)
+  }
+
+  /** ffmpeg inputs for what a site returned. */
+  private async siteInput(r: Resolved): Promise<Input> {
     const args = r.inputs.flatMap(ffmpegInput)
     if (r.inputs.length >= 2) {
       const vi = r.inputs.findIndex(i => i.vcodec && i.vcodec !== 'none')
@@ -422,8 +447,14 @@ export class LiveJob extends EventEmitter {
     return `ffmpeg exited (${code})`
   }
 
-  private spawnFfmpeg(input: Input): void {
+  /**
+   * Record the source into the HLS folder. `resume`: seconds already recorded there (a live stream fetched
+   * again after it dropped): the new part is added to the same playlist, its clock carrying on from there.
+   */
+  private spawnFfmpeg(input: Input, resume?: number): void {
     const hls = join(this.deps.dir, this.hlsName)
+    // A live stream from a link may drop and be fetched again: the playlist stays open until the recording is finished.
+    const live = this.opts.source === 'url' && !this.vod
     mkdirSync(hls, { recursive: true })
     // Audio-only sources get a generated picture (waveform) so they play and export as video.
     // H.264 copies straight into HLS; other codecs (AV1, VP9, HEVC) are re-encoded so every browser can play them.
@@ -451,7 +482,9 @@ export class LiveJob extends EventEmitter {
       '-hide_banner', '-loglevel', 'warning', '-nostdin', ...input.args,
       // Playback + recording.
       ...picture, '-map', input.audio, ...(input.fps ? ['-af', 'aresample=async=1:min_hard_comp=0.1:first_pts=0'] : []), '-c:a', 'aac', '-b:a', '128k',
-      '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_playlist_type', 'event', '-hls_flags', 'independent_segments',
+      ...(resume !== undefined ? ['-output_ts_offset', resume.toFixed(3)] : []),
+      '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_playlist_type', 'event',
+      '-hls_flags', ['independent_segments', ...(live ? ['omit_endlist'] : []), ...(resume !== undefined ? ['append_list'] : [])].join('+'),
       '-hls_segment_filename', join(hls, 'seg_%05d.ts'), join(hls, 'index.m3u8'),
     ]
     // Own sources (a camera here, a stream pushed from OBS): also a real-time picture for the page, as JPEG
@@ -492,6 +525,18 @@ export class LiveJob extends EventEmitter {
         this.setStatus('error', flowing ? 'device-stalled' : 'device-blocked')
       }, 12_000)
     }
+    // Live: when this part's first segment lands, note which moment of the recording that was (danmaku are placed by it).
+    if (live) {
+      const before = this.segments().length
+      const mark = setInterval(() => {
+        if (this.ffmpeg !== ff) { clearInterval(mark); return }
+        const first = this.segments()[before]
+        if (!first) return
+        clearInterval(mark)
+        // The segment just closed: its last moment is now.
+        addPiece(join(hls, 'pieces.json'), { at: first.start, wall: Date.now() - first.dur * 1000 })
+      }, 300)
+    }
     // A push source is "waiting" until its first segment lands (the status is set right after this call).
     if (this.opts.source === 'push') {
       const wait = setInterval(() => {
@@ -521,6 +566,8 @@ export class LiveJob extends EventEmitter {
         setTimeout(() => { if (this.status === 'running' && !this.ffmpeg) this.spawnFfmpeg(input) }, 500)
         return
       }
+      // A live stream that ended or dropped: it may come back (a streamer's connection, an expired address).
+      if (live && this.segments().length) { void this.reconnect(code === 0 ? 'ended' : this.ffmpegError(code)); return }
       void this.finishCapture(code === 0 ? 'ended' : this.ffmpegError(code), code === 0 || this.segments().length > 0)
     })
   }
@@ -545,11 +592,88 @@ export class LiveJob extends EventEmitter {
     return out
   }
 
+  /** Seconds in the recording now (not cached). */
+  private recordedNow(): number {
+    const last = this.segments().at(-1)
+    return last ? last.start + last.dur : 0
+  }
+
+  /**
+   * The live stream stopped coming: fetch it again and record on where the recording left off, until the
+   * site has it live again, the user stops, or it has been gone too long (then the recording is finished).
+   */
+  private async reconnect(why: string): Promise<void> {
+    const since = Date.now()
+    const room = bilibiliRoom(this.opts.url)
+    let offlineSince: number | undefined
+    this.reconnecting = { since, tries: 0 }
+    this.deps.log(`[${this.id}] stream lost (${why}) at ${this.recordedNow().toFixed(0)} s: fetching it again`)
+    this.emit('state', this.summary())
+    const gone = () => this.status !== 'running' || this.captureDone || !!this.ffmpeg || !this.reconnecting
+    for (;;) {
+      if (gone()) return
+      this.reconnecting!.tries++
+      this.emit('state', this.summary())
+      try {
+        const input = await this.resolve(true)
+        if (gone()) return
+        const at = this.recordedNow()
+        this.reconnecting = undefined
+        this.spawnFfmpeg(input, at)
+        this.deps.log(`[${this.id}] stream back after ${Math.round((Date.now() - since) / 1000)} s, recording on from ${at.toFixed(0)} s`)
+        this.emit('state', this.summary())
+        return
+      } catch (err) {
+        this.deps.log(`[${this.id}] stream not back yet: ${(err as Error).message}`)
+      }
+      if (room) {
+        const on = await bilibiliLive(room)
+        if (on === false) offlineSince ??= Date.now()
+        else if (on) offlineSince = undefined
+      }
+      const now = Date.now()
+      if (now - since > RECONNECT.giveUp || (offlineSince !== undefined && now - offlineSince > RECONNECT.offline)) break
+      await new Promise(r => setTimeout(r, RECONNECT.wait))
+    }
+    if (gone()) return
+    this.reconnecting = undefined
+    this.deps.log(`[${this.id}] stream did not come back: the recording is finished`)
+    await this.finishCapture('ended', true)
+  }
+
+  /** Record the room's danmaku next to the stream, with the browser login when there is one (full user names). */
+  private async startDanmaku(room: number): Promise<void> {
+    if (this.danmaku) return
+    const browser = this.loginBrowser ?? loginBrowser(this.deps.cookies())
+    let cookies: Record<string, string> = {}
+    if (browser) cookies = await bilibiliCookies(browser, this.opts.url).catch(() => ({}))
+    if (this.danmaku || this.captureDone) return
+    this.danmaku = new BiliDanmaku(room, this.deps.dir, cookies, m => this.deps.log(`[${this.id}] ${m}`), () => this.emit('state', this.summary()))
+    this.danmaku.start()
+  }
+
+  /** danmaku.ass / danmaku.xml for the finished recording (sized to its picture). */
+  async writeDanmaku(): Promise<number> {
+    if (!existsSync(join(this.deps.dir, 'danmaku.jsonl'))) return 0
+    let width: number | undefined, height: number | undefined
+    try {
+      const { stdout } = await run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', join(this.deps.dir, 'recording.mp4')], { timeout: 30_000 })
+      const v = (JSON.parse(stdout) as { streams?: { width?: number; height?: number }[] }).streams?.[0]
+      width = v?.width; height = v?.height
+    } catch {}
+    const n = writeDanmakuFiles(this.deps.dir, join(this.deps.dir, this.hlsName, 'pieces.json'), { width, height, length: this.duration })
+    this.deps.log(`[${this.id}] danmaku: ${n} placed in the recording`)
+    return n
+  }
+
   /** The recording is complete (video fetched, or live stream ended/stopped): close it and make the MP4. */
   private async finishCapture(reason: string, ok: boolean): Promise<void> {
     this.captureDone = true
+    this.reconnecting = undefined
+    this.danmaku?.stop()
     await this.remux()
     if (!this.vod || !this.duration) { const segs = this.segments(); const last = segs.at(-1); if (last) this.duration = last.start + last.dur }
+    await this.writeDanmaku().catch(err => this.deps.log(`[${this.id}] danmaku files: ${(err as Error).message}`))
     this.setStatus(ok ? 'stopped' : 'error', reason)
   }
 
@@ -912,6 +1036,7 @@ export class LiveJob extends EventEmitter {
     this.ffmpeg = undefined
     old?.kill('SIGKILL')
     this.captureDone = false
+    this.reconnecting = undefined
     this.setStatus('resolving')
     try {
       const input = await this.resolve()

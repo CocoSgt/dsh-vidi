@@ -34,13 +34,15 @@ interface Summary {
   site?: { key: string; lang: string; name?: string; auto: boolean }[]
   spoken?: string
   hls?: string; height?: number; heights?: number[]
+  reconnecting?: { since: number; tries: number }
+  danmaku?: { state: 'connecting' | 'on' | 'retrying' | 'off' | 'error'; count: number; login: boolean; error?: string }
 }
 interface Usage {
   models: { provider: string; model: string; input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number; calls: number }[]
   audio: Record<string, number>
   total: number
 }
-interface Task { id: string; url?: string; kind: 'original' | 'subtitled' | 'video' | 'audio'; saveAs?: string; stage?: 'download' | 'mux'; dirId: string; title?: string; status: 'running' | 'done' | 'error'; pct: number; file?: string; error?: string; needsLogin?: NeedsLogin }
+interface Task { id: string; url?: string; kind: 'original' | 'subtitled' | 'video' | 'audio'; saveAs?: string; stage?: 'download' | 'burn' | 'mux'; dirId: string; title?: string; status: 'running' | 'done' | 'error'; pct: number; file?: string; error?: string; needsLogin?: NeedsLogin }
 interface Term { src: string; tr: Record<string, string>; origin: 'auto' | 'user' }
 interface Dep { name: string; ok: boolean; hint?: string }
 interface Armed { jobId: string; rtmp?: string; key?: string }
@@ -704,7 +706,7 @@ export function LiveView(props: LiveViewInjected) {
   const subsAt = cues.filter(c => c.final).at(-1)?.end ?? 0
   const statusText = !job ? '' :
     job.status === 'resolving' ? (job.loginBrowser ? t('st.login').replace('{b}', browsers.find(b => b.id === job.loginBrowser)?.label ?? job.loginBrowser) : t('st.resolving')) :
-    job.status === 'running' ? (job.message ? t('st.waitPush') : job.vod ? t('st.loading') : t('st.live')) :
+    job.status === 'running' ? (job.reconnecting ? t('st.reconnecting') : job.message ? t('st.waitPush') : job.vod ? t('st.loading') : t('st.live')) :
     job.status === 'stopped' && job.vod ? t('st.ready') :
     t(`st.${job.status}` as LiveKey)
   const statusDetail = job?.status === 'running' && !job.message && !job.vod ? CLOCK(Math.max(0, (tick - job.startedAt) / 1000)) : ''
@@ -1073,6 +1075,13 @@ export function LiveView(props: LiveViewInjected) {
                 {job.status === 'running' && !job.message && !job.vod && <i className="dot" />}{statusText}
               </span>
               {statusDetail && <span className="dshl-time">{statusDetail}</span>}
+              {job.danmaku && (
+                <span className={`dshl-pill ${job.danmaku.state === 'error' || job.danmaku.state === 'retrying' ? 'warn' : ''}`}
+                  title={job.danmaku.error ?? (job.danmaku.login ? t('dm.login') : t('dm.guest'))}>
+                  {t('dm.count').replace('{n}', job.danmaku.count.toLocaleString())}
+                  {(job.danmaku.state === 'retrying' || job.danmaku.state === 'connecting') && ` · ${t('dm.connecting')}`}
+                </span>
+              )}
               <span className="dshl-title" title={job.title || job.url}>{job.title || (job.source === 'push' ? '' : job.url)}</span>
               <UsagePill usage={job.usage} t={t} ui={ui} />
               {job.status === 'running' && !job.vod && <button className="dshl-btn small" onClick={stop}>{t('in.stop')}</button>}
@@ -1253,7 +1262,12 @@ function DownloadPanel(props: {
   const fileSource = job.source === 'file'
   const hasOriginal = job.files.some(f => /^original\./.test(f))
   const hasRecording = job.files.includes('recording.mp4')
-  const [quality, setQuality] = useState<'original' | 'recording'>('original')
+  // A live stream has no original to fetch afterwards: what was recorded here is the video.
+  const liveSource = job.source === 'url' && !job.vod
+  const [quality, setQuality] = useState<'original' | 'recording'>(liveSource ? 'recording' : 'original')
+  const hasDanmaku = job.files.includes('danmaku.jsonl')
+  const [withDanmaku, setWithDanmaku] = useState(false)
+  const burn = withDanmaku && hasDanmaku && quality === 'recording' && !fileSource
   const ownLines = lines.filter(l => !l.startsWith('site:'))
   const [withSubs, setWithSubs] = useState(job.subs?.state !== 'off' && ownLines.length > 0)
   const [subLines, setSubLines] = useState<string[]>(lines)
@@ -1261,14 +1275,14 @@ function DownloadPanel(props: {
   const title = (job.title ?? 'video').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80)
   const subsLabel = ownLines.map(langName).join(' + ')
   const qLabel = fileSource ? t('dl.q.file') : t(quality === 'original' ? 'dl.q.original' : 'dl.q.recording')
-  const what = [qLabel, withSubs ? `${subsLabel}` : '', 'MP4'].filter(Boolean).join(' · ')
-  const saveAs = `${title}（${[qLabel, withSubs ? subsLabel : ''].filter(Boolean).join('，')}）.mp4`
+  const what = [qLabel, burn ? t('dm.burned') : '', withSubs ? `${subsLabel}` : '', 'MP4'].filter(Boolean).join(' · ')
+  const saveAs = `${title}（${[qLabel, burn ? t('dm.burned') : '', withSubs ? subsLabel : ''].filter(Boolean).join('，')}）.mp4`
   // The task for exactly this choice (latest first).
   const task = tasks.find(x => x.kind === 'video' && x.saveAs === saveAs)
   const audioAs = `${title}（${t('dl.tab.audio')}）`
   const audioTask = tasks.find(x => x.kind === 'audio' && x.saveAs === audioAs)
   const goAudio = () => post('audio', { conversationId: sessionId, jobId: job.id, saveAs: audioAs }).then(onTask).catch(() => onTask())
-  const go = () => post('video', { conversationId: sessionId, jobId: job.id, quality: fileSource ? 'original' : quality, langs: withSubs ? ownLines : [], saveAs }).then(onTask).catch(() => onTask())
+  const go = () => post('video', { conversationId: sessionId, jobId: job.id, quality: fileSource ? 'original' : quality, langs: withSubs ? ownLines : [], saveAs, danmaku: burn }).then(onTask).catch(() => onTask())
 
   const card = (on: boolean, title: string, desc: string, pick: () => void, disabled = false) => (
     <button className={`dshl-card-opt ${on ? 'on' : ''}`} disabled={disabled} onClick={pick}>
@@ -1292,7 +1306,7 @@ function DownloadPanel(props: {
               {fileSource
                 ? card(true, t('dl.q.file'), t('dl.q.file.d'), () => {})
                 : <>
-                    {card(quality === 'original', t('dl.q.original'), hasOriginal ? t('dl.q.original.have') : t('dl.q.original.d'), () => setQuality('original'))}
+                    {card(quality === 'original', t('dl.q.original'), hasOriginal ? t('dl.q.original.have') : liveSource ? t('dl.q.original.live') : t('dl.q.original.d'), () => setQuality('original'), liveSource && !hasOriginal)}
                     {card(quality === 'recording', t('dl.q.recording'), hasRecording ? t('dl.q.recording.d') : t('dl.q.recording.wait'), () => setQuality('recording'), !hasRecording)}
                   </>}
             </div>
@@ -1304,9 +1318,25 @@ function DownloadPanel(props: {
               {card(withSubs, t('dl.subs.tracks'), t('dl.subs.tracks.d').replace('{l}', subsLabel || '—'), () => setWithSubs(true), !ownLines.length || job.subs?.state === 'off')}
             </div>
           </div>
+          {hasDanmaku && !fileSource && (
+            <div className="grp">
+              <span className="cap">{t('dm.cap')}</span>
+              <div className="cards">
+                {card(!burn, t('dm.none'), t('dm.none.d'), () => setWithDanmaku(false))}
+                {card(burn, t('dm.burn'), quality === 'recording' ? t('dm.burn.d') : t('dm.burn.rec'), () => setWithDanmaku(true), quality !== 'recording' || !hasRecording)}
+              </div>
+              {(job.files.includes('danmaku.ass') || job.files.includes('danmaku.xml')) && (
+                <p className="dshl-dl-note">{t('dm.files')}{' '}
+                  {job.files.includes('danmaku.ass') && <a href={media(job.id, 'danmaku.ass')} download={`${title}（${t('dm.cap')}）.ass`}>ASS</a>}
+                  {job.files.includes('danmaku.ass') && job.files.includes('danmaku.xml') && ' · '}
+                  {job.files.includes('danmaku.xml') && <a href={media(job.id, 'danmaku.xml')} download={`${title}（${t('dm.cap')}）.xml`}>XML</a>}
+                </p>
+              )}
+            </div>
+          )}
           {task?.status === 'running' ? (
             <div className="dshl-btn block progress" style={{ ['--p' as string]: `${task.pct}%` }}>
-              {task.stage === 'mux' ? t('dl.stage.mux') : t('dl.stage.download').replace('{p}', String(task.pct))}
+              {task.stage === 'mux' ? t('dl.stage.mux') : task.stage === 'burn' ? t('dm.stage').replace('{p}', String(task.pct)) : t('dl.stage.download').replace('{p}', String(task.pct))}
             </div>
           ) : task?.status === 'done' && task.file ? (
             <a className="dshl-btn block primary" href={media(task.dirId, task.file)} download={saveAs}><Icon.download /> {t('dl.save')}</a>

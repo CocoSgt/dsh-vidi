@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { exportCues } from './export.ts'
+import { burnDanmaku } from './danmakuburn.ts'
 import { LANGS } from './translate.ts'
 import { downloadAudio, downloadOriginal, findOriginal, installedBrowsers, siteOf, type CookieChoice } from './sites.ts'
 import type { Cue } from './types.ts'
@@ -12,8 +13,8 @@ const run = promisify(execFile)
 export interface Task {
   id: string
   kind: 'original' | 'subtitled' | 'video' | 'audio'
-  /** What is happening now, for multi-step tasks: 'download' (original) / 'mux' (adding subtitle tracks). */
-  stage?: 'download' | 'mux'
+  /** What is happening now, for multi-step tasks: 'download' (original) / 'burn' (drawing danmaku in) / 'mux' (adding subtitle tracks). */
+  stage?: 'download' | 'burn' | 'mux'
   /** File name to save as (says which version it is). */
   saveAs?: string
   conversationId: string
@@ -147,6 +148,8 @@ export class Downloads {
   video(opts: {
     conversationId: string; dirId: string; title?: string; url?: string; browser?: string
     quality: 'original' | 'recording'; langs: string[]; cues: Cue[]; localFile?: string; saveAs: string
+    /** Draw the recorded danmaku into the recording's picture: the recording's pieces.json. */
+    danmaku?: string
   }): Task {
     const dir = join(this.jobsDir, opts.dirId)
     const task = this.add({ kind: 'video', conversationId: opts.conversationId, url: opts.url, dirId: opts.dirId, title: opts.title, saveAs: opts.saveAs })
@@ -163,11 +166,20 @@ export class Downloads {
       } else {
         source = existsSync(join(dir, 'recording.mp4')) ? join(dir, 'recording.mp4') : undefined
         if (!source) throw new Error('the recording is not finished yet')
+        if (opts.danmaku) {
+          // A new file: the recording and the danmaku files stay as they are.
+          task.stage = 'burn'
+          const out = join(dir, 'recording.danmaku.mp4')
+          const share = opts.langs.length ? 0.95 : 0.99
+          await burnDanmaku(dir, opts.danmaku, source, `${out}.part.mp4`, f => { task.pct = Math.round(f * 100 * share) })
+          renameSync(`${out}.part.mp4`, out)
+          source = out
+        }
       }
       if (!opts.langs.length) { task.file = basename(source); return }
       task.stage = 'mux'
       task.pct = Math.max(task.pct, 90)
-      const out = join(dir, `subtitled.${opts.quality}.${opts.langs.join('+').replace(/[^\w+-]/g, '_')}.mp4`)
+      const out = join(dir, `subtitled.${opts.quality}${opts.danmaku && opts.quality === 'recording' ? '.danmaku' : ''}.${opts.langs.join('+').replace(/[^\w+-]/g, '_')}.mp4`)
       await this.mux(dir, source, opts.cues, opts.langs, opts.title, out)
       task.file = basename(out)
     })()

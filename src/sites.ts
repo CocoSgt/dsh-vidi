@@ -112,7 +112,7 @@ function cookieArgs(browser?: string): string[] {
 }
 
 /** Which browser to use for a retry, given the user's choice. */
-function loginBrowser(choice: CookieChoice): string | undefined {
+export function loginBrowser(choice: CookieChoice): string | undefined {
   if (choice === 'none') return undefined
   if (choice !== 'auto') return choice
   return installedBrowsers()[0]?.id

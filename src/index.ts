@@ -870,6 +870,7 @@ export function apply(ctx: Context, config: Config): void {
           browser: s.loginBrowser, quality: b.quality === 'recording' ? 'recording' : 'original', langs,
           cues: job.cues.filter(c => c.final), localFile: s.source === 'file' ? s.url : undefined,
           saveAs: typeof b.saveAs === 'string' ? b.saveAs.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 150) : 'video.mp4',
+          danmaku: b.danmaku === true && s.files.includes('danmaku.jsonl') ? join(s.dir, s.hls ?? 'hls', 'pieces.json') : undefined,
         }))
       }
       if (route === 'audio' && req.method === 'POST') {

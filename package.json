@@ -38,7 +38,7 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
-    "check": "node --experimental-transform-types --no-warnings checks/subtitles.check.ts && node --experimental-transform-types --no-warnings checks/tools.check.ts && node --experimental-transform-types --no-warnings checks/keys.check.ts"
+    "check": "node --experimental-transform-types --no-warnings checks/subtitles.check.ts && node --experimental-transform-types --no-warnings checks/tools.check.ts && node --experimental-transform-types --no-warnings checks/keys.check.ts && node --experimental-transform-types --no-warnings checks/live.check.ts"
   },
   "dsh": {
     "bundle": {

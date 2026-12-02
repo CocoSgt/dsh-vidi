@@ -109,4 +109,8 @@ export interface JobSummary extends JobOptions {
   heights?: number[]
   /** Language spoken in the video (setting, recognition, or what the site says). */
   spoken?: string
+  /** Live stream lost: getting it back, and since when (ms); the recording carries on where it left off. */
+  reconnecting?: { since: number; tries: number }
+  /** Bilibili live: danmaku being recorded next to the stream. */
+  danmaku?: import('./danmaku.ts').DanmakuState
 }
