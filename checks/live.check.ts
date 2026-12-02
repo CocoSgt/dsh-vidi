@@ -75,7 +75,11 @@ await check('scrolling danmaku never overlap in a lane, and a full screen drops 
   assert.match(toXml(list.slice(0, 2)), /<d p="0\.050,1,25,16777215,0,0,0,2">/)
 })
 
-await check('a live stream that drops is fetched again and recorded on: one recording, no jump in time', async () => {
+// Needs a real ffmpeg (not on the publish runner): skipped there, run on a Mac.
+let ffmpeg = true
+try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }) } catch { ffmpeg = false }
+if (!ffmpeg) console.log('  skip a live stream that drops is fetched again (no ffmpeg here)')
+else await check('a live stream that drops is fetched again and recorded on: one recording, no jump in time', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rec-'))
   Object.assign(RECONNECT, { wait: 200, giveUp: 1500, offline: 1500 })
   let fetches = 0, end: { status: string; message?: string } | undefined
