@@ -235,9 +235,26 @@ export async function pickGeminiModel(apiKey: string, want: 'auto' | 'large'): P
  * "transcribe verbatim" instruction and comes back as JSON with the
  * language. Token usage is reported to the meter.
  */
-export function geminiEngine(model: string, key: () => string | undefined, onUsage: (model: string, u: { inputTokens?: number; outputTokens?: number }) => void, log: (m: string) => void): ChunkEngine {
+/**
+ * The large model's instruction (gemini-large), made for talks recorded from the audience: on the MiniMax
+ * partner day recording (2026-12-06) it kept far less of the chatter near the phone than a general
+ * "only the main speaker" line did, and its per-sentence times keep long chunks well timed.
+ */
+export function roomInstruction(lang: string, prompt: string): string {
+  const unclear = lang === 'zh' ? '[听不清]' : lang === 'auto' ? '[inaudible] (or [听不清] in Chinese)' : '[inaudible]'
+  return [
+    'This may be a recording made with a phone in the audience of a talk: the speaker on stage is heard through the venue\'s loudspeakers (louder, with room echo); people sitting near the phone sometimes talk to each other (closer, drier, often quieter or overlapping).',
+    `Transcribe ONLY the speaker on stage (or the broadcast), exactly as spoken, in the language spoken${lang !== 'auto' ? ` (language code "${lang}")` : ''}: do not translate, do not tidy up. Leave out everything said by people near the phone, even when it is clearer than the stage. If you are not sure a stretch comes from the stage, leave it out.`,
+    `Where the stage speech cannot be made out, write ${unclear}; never guess or fill in words.`,
+    'Add normal punctuation. If the stage is silent (or there is only music or noise), return no segments.',
+    prompt ? `Context that may help with names and terms (do not copy it into the text): ${prompt.slice(-1500)}` : '',
+    'Reply with JSON: {"lang":"<ISO 639-1 code>","segments":[{"start":<seconds from the start of this audio>,"text":"…"}]}, one segment per sentence or phrase.',
+  ].filter(Boolean).join('\n')
+}
+
+export function geminiEngine(model: string, key: () => string | undefined, onUsage: (model: string, u: { inputTokens?: number; outputTokens?: number }) => void, log: (m: string) => void, opts: { room?: boolean } = {}): ChunkEngine {
   let chosen = model !== 'auto' && model !== 'large' ? model : ''
-  /** Index into the thinking settings tried below (kept once one works). */
+  /** Index into the thinking settings tried below (kept once one works); Gemini 4 takes no "minimal". */
   let think = 0
   return {
     name: 'gemini',
@@ -245,13 +262,14 @@ export function geminiEngine(model: string, key: () => string | undefined, onUsa
       const apiKey = key()
       if (!apiKey) throw new Error('no Google Gemini key')
       if (!chosen) { chosen = await pickGeminiModel(apiKey, model === 'large' ? 'large' : 'auto'); log(`gemini: using ${chosen}`) }
+      if (/^gemini-[4-9]/.test(chosen)) think = Math.max(think, 1)
     },
     async transcribe(wav, lang, prompt) {
       const apiKey = key()
       if (!apiKey) throw new Error('no Google Gemini key')
       if (/-transcribe$/.test(chosen)) return transcribeModel(apiKey, chosen, wav, lang, prompt ?? '', onUsage)
       const unclear = lang === 'zh' ? '[听不清]' : lang === 'auto' ? '[inaudible] (or [听不清] in Chinese)' : '[inaudible]'
-      const instruction = [
+      const instruction = opts.room ? roomInstruction(lang, prompt ?? '') : [
         'Transcribe the speech in this audio exactly as spoken, in the language spoken (do not translate).',
         lang !== 'auto' ? `The speaker uses language code "${lang}".` : '',
         // Recordings made in the room (audience phones) carry people talking nearby: they are not the talk.
@@ -262,13 +280,15 @@ export function geminiEngine(model: string, key: () => string | undefined, onUsa
         'Reply with JSON: {"lang":"<ISO 639-1 code>","text":"…"}',
       ].filter(Boolean).join('\n')
       // Least thinking the model accepts: models differ, so step down the list on a refusal and remember.
+      // (Requests run several at once: each walks the list from the last known step, and the step only moves on.)
       const thinking = [
         /^gemini-2\./.test(chosen) ? { thinkingBudget: 0 } : { thinkingLevel: 'minimal' },
         { thinkingLevel: 'low' },
         undefined,
-      ].slice(think)
+      ]
       let r: Response | undefined
-      for (const cfg of thinking) {
+      for (let k = Math.min(think, thinking.length - 1); k < thinking.length; k++) {
+        const cfg = thinking[k]
         const body = {
           contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'audio/wav', data: wav.toString('base64') } }, { text: instruction }] }],
           generationConfig: { temperature: 0, responseMimeType: 'application/json', ...(cfg ? { thinkingConfig: cfg } : {}) },
@@ -276,18 +296,36 @@ export function geminiEngine(model: string, key: () => string | undefined, onUsa
         r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosen)}:generateContent`, {
           method: 'POST', headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(LARGE_TIMEOUT),
         })
-        if (r.status === 400 && cfg && /think/i.test(await r.clone().text())) { think++; continue }
+        if (r.status === 400 && cfg && /think/i.test(await r.clone().text())) { think = Math.max(think, k + 1); continue }
         break
       }
       if (!r!.ok) await fail(r!)
       const j = await r!.json() as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } }
       if (j.usageMetadata) onUsage(chosen, { inputTokens: j.usageMetadata.promptTokenCount, outputTokens: (j.usageMetadata.candidatesTokenCount ?? 0) + (j.usageMetadata.thoughtsTokenCount ?? 0) })
       const out = (j.candidates?.[0]?.content?.parts ?? []).filter(p => !p.thought).map(p => p.text ?? '').join('')
-      let parsed: { lang?: string; text?: string } = {}
+      let parsed: { lang?: string; text?: string; segments?: { start?: number; text?: string }[] } = {}
       try { parsed = JSON.parse(out.match(/\{[\s\S]*\}/)?.[0] ?? '{}') } catch {}
-      return { text: (parsed.text ?? '').replace(/\s+/g, ' ').trim(), lang: parsed.lang?.toLowerCase().split('-')[0] }
+      const sec = Math.max(0, (wav.length - 44) / 32000)
+      const segs = roomSegments(parsed.segments, sec)
+      const text = segs ? segs.map(x => x.text).join(' ') : (parsed.text ?? '').replace(/\s+/g, ' ').trim()
+      return { text, segments: segs, lang: parsed.lang?.toLowerCase().split('-')[0] }
     },
   }
+}
+
+/** The model's timed sentences, cleaned: in order, inside the chunk, each ending where the next starts. */
+export function roomSegments(raw: { start?: number; text?: string }[] | undefined, sec: number): { start: number; end: number; text: string }[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const xs = raw.map(x => ({ start: Number(x.start), text: String(x.text ?? '').replace(/\s+/g, ' ').trim() })).filter(x => x.text)
+  if (!xs.length) return []
+  // Times out of order or outside the chunk are not to be trusted: spread the text by length instead.
+  const ok = xs.every((x, i) => Number.isFinite(x.start) && x.start >= 0 && x.start <= sec + 1 && (i === 0 || x.start >= xs[i - 1]!.start))
+  if (!ok) {
+    const total = xs.reduce((n, x) => n + x.text.length, 0)
+    let t = 0
+    return xs.map(x => { const d = sec * x.text.length / total; const seg = { start: t, end: t + d, text: x.text }; t += d; return seg })
+  }
+  return xs.map((x, i) => ({ start: Math.min(x.start, sec), end: Math.max(Math.min(x.start, sec) + 0.3, Math.min(xs[i + 1]?.start ?? sec, sec)), text: x.text }))
 }
 
 const BCP47: Record<string, string> = { zh: 'zh-CN', en: 'en-US', ja: 'ja-JP', ko: 'ko-KR', fr: 'fr-FR', de: 'de-DE', es: 'es-ES', pt: 'pt-BR', ru: 'ru-RU', it: 'it-IT' }

@@ -66,7 +66,8 @@ export function Pick(props: {
   useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' }) }, [active, open])
   useEffect(() => {
     if (!open) return
-    const away = (e: Event) => { if (!list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) close(false) }
+    // (The event's whole path: a host that wraps the page in a shadow root reports the wrapper as the target.)
+    const away = (e: Event) => { const path = e.composedPath?.() ?? [e.target]; if (!path.some(n => n === list.current || n === btn.current)) close(false) }
     // Only when the page or a box holding the button scrolls (not, say, a subtitle list scrolling by itself).
     const gone = (e: Event) => {
       const t = e.target as Node | null

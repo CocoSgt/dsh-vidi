@@ -29,6 +29,8 @@ interface Props {
   live: boolean
   /** A video: plays from the start, length known. */
   vod?: boolean
+  /** Start playing as soon as it can (default). Off for a file opened to be transcribed: it waits for ▶. */
+  autoPlay?: boolean
   duration?: number
   /** Media time up to which subtitles exist (marked on the progress bar). */
   subsAt?: number
@@ -89,7 +91,7 @@ const fmt = (s: number) => {
  * stage, so subtitles (sized in container units) and menus come along.
  */
 export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref) {
-  const { preview, trail, src, live, vod, duration, subsAt, waitingText, cues, siteCues, spoken, style, delay, onDelay, showDelay, theater, onTheater, onTime, action, menus = [], onSnapshot, onClip, onThumb, quality, t } = props
+  const { autoPlay = true, preview, trail, src, live, vod, duration, subsAt, waitingText, cues, siteCues, spoken, style, delay, onDelay, showDelay, theater, onTheater, onTime, action, menus = [], onSnapshot, onClip, onThumb, quality, t } = props
   const stage = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const hls = useRef<Hls | null>(null)
@@ -174,10 +176,10 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
         hls.current = h
         h.loadSource(src)
         h.attachMedia(el)
-        h.on(Hls.Events.MANIFEST_PARSED, () => { setReady(true); setToastRaw(x => (x?.busy && !clipIn ? null : x)); el.play().catch(() => { el.muted = true; setMuted(true); el.play().catch(() => {}) }) })
+        h.on(Hls.Events.MANIFEST_PARSED, () => { setReady(true); setToastRaw(x => (x?.busy && !clipIn ? null : x)); if (autoPlay) el.play().catch(() => { el.muted = true; setMuted(true); el.play().catch(() => {}) }) })
       } else {
         el.src = src
-        el.addEventListener('loadedmetadata', () => { setReady(true); el.play().catch(() => {}) }, { once: true })
+        el.addEventListener('loadedmetadata', () => { setReady(true); if (autoPlay) el.play().catch(() => {}) }, { once: true })
       }
     }
     void attach()

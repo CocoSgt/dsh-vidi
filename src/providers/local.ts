@@ -28,6 +28,11 @@ export interface LocalOptions {
   maxSec: number
   /** Recogniser hint for a chunk (glossary terms, the site's own subtitles there); times are seconds within this run. */
   prompt?: (start: number, end: number) => string
+  /**
+   * Chunks sent at once (default 1). More is for a recording read as fast as it can be (a local file):
+   * the lines still come out in order; a chunk then knows less of the text just before it.
+   */
+  parallel?: number
 }
 
 /** Drop empty lines, bracketed noise tags ([Music], (applause)) and punctuation-only lines. */
@@ -70,7 +75,11 @@ export class LocalProvider implements SpeechProvider {
   get name(): string { return this.opts.engine.name }
   readonly translates = false
   private readonly chunker: PauseChunker
+  /** Lines come out in chunk order: each chunk's emit waits for the one before. */
   private queue: Promise<void> = Promise.resolve()
+  /** Requests in flight, and chunks waiting for a free slot. */
+  private inFlight = 0
+  private waiting: (() => void)[] = []
   private lastText = ''
   private emit?: (cue: ProviderCue) => void
   private onError?: (err: Error) => void
@@ -99,19 +108,44 @@ export class LocalProvider implements SpeechProvider {
     return this.queuedSec + (this.chunker.now - this.chunker.openStart)
   }
 
+  private slot(): Promise<void> {
+    if (this.inFlight < Math.max(1, this.opts.parallel ?? 1)) { this.inFlight++; return Promise.resolve() }
+    return new Promise(res => this.waiting.push(() => { this.inFlight++; res() }))
+  }
+  private free(): void {
+    this.inFlight--
+    this.waiting.shift()?.()
+  }
+
   private transcribe({ start, end, pcm, level }: Chunk): void {
-    // Skip near-silent chunks: whisper hallucinates on them ("Thank you.").
+    // Skip near-silent chunks: speech models hallucinate on them ("Thank you.").
     if (level < 0.006) return
     const wav = pcmToWav(pcm)
     const sec = end - start
     this.queuedSec += sec
-    this.queue = this.queue.then(async () => {
-      if (this.stopped) return
+    const lang0 = () => this.opts.lang === 'auto' ? (this.locked ?? 'auto') : this.opts.lang
+    // With one request at a time, the request starts after the previous chunk's text is known (it goes into
+    // the prompt); with several, it starts as soon as a slot is free.
+    const serial = (this.opts.parallel ?? 1) <= 1
+    const prev = this.queue
+    const ask = (async () => {
+      if (serial) await prev
+      await this.slot()
       try {
+        if (this.stopped) return undefined
         const hint = (this.opts.prompt?.(start, end) ?? '').slice(-400)
         const prompt = [hint, this.lastText.slice(-160)].filter(Boolean).join(' ')
-        const lang0 = this.opts.lang === 'auto' ? (this.locked ?? 'auto') : this.opts.lang
-        const { text, lang, langProb, logprob, segments } = await this.opts.engine.transcribe(wav, lang0, prompt)
+        const l = lang0()
+        return { l, r: await this.opts.engine.transcribe(wav, l, prompt) }
+      } finally { this.free() }
+    })()
+    // Its failure is reported in order below; until then it must not count as unhandled.
+    ask.catch(() => {})
+    this.queue = prev.then(async () => {
+      try {
+        const got = await ask
+        if (!got || this.stopped) return
+        const { l: lang0, r: { text, lang, langProb, logprob, segments } } = got
         if (!meaningful(text) || HALLUCINATION.test(text.trim())) return
         // Low confidence: usually music or noise turned into words.
         if (logprob !== undefined && logprob < -1.1) return
@@ -123,9 +157,9 @@ export class LocalProvider implements SpeechProvider {
         if (lang0 === 'auto' && lang && (langProb ?? 0) >= 0.8 && text.replace(/\s/g, '').length >= 12) this.locked = lang
         this.lastText = text
         const pieces = segments && segments.length > 1
-          ? segments.filter(x => meaningful(x.text)).map(x => ({ start: start + x.start, end: Math.min(end, start + x.end), text: x.text.trim() }))
+          ? segments.filter(x => meaningful(x.text)).map(x => ({ start: start + Math.min(x.start, sec), end: Math.min(end, start + x.end), text: x.text.trim() }))
           : splitTimed(text, start, end)
-        for (const p of pieces) this.emit?.({ start: p.start, end: p.end, src: p.text, lang: lang0 === 'auto' ? lang : lang0, final: true })
+        for (const p of pieces) this.emit?.({ start: p.start, end: Math.max(p.end, p.start + 0.5), src: p.text, lang: lang0 === 'auto' ? lang : lang0, final: true })
       } catch (err) {
         this.onError?.(err as Error)
       } finally {

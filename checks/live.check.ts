@@ -13,6 +13,8 @@ import { bilibiliRoom, layout, packet, placed, scrollX, toAss, toDanmaku, toXml,
 import { LiveJob, RECONNECT } from '../src/job.ts'
 import { breakBefore, endsSentence, interludeLine } from '../src/paragraphs.ts'
 import { exportCues } from '../src/export.ts'
+import { LocalProvider } from '../src/providers/local.ts'
+import { roomSegments } from '../src/providers/cloud.ts'
 import { borrowsFrom, closestSlides, imageFiles, Proofreader, stretches } from '../src/proofread.ts'
 import { mkdirSync } from 'node:fs'
 
@@ -91,6 +93,32 @@ await check('proofreading writes the fixes back, lists them, and an undo puts a 
   assert.match(readFileSync(join(dir, 'proofread.md'), 'utf8'), /~~我们在做 mini max 的 m 三~~ → 我们在做 MiniMax 的 M3/)
   assert.ok(pr.undo(1))
   assert.equal(cues[0]!.src, '我们在做 mini max 的 m 三')
+})
+
+await check('a file read fast: chunks go out several at once, lines still come back in order', async () => {
+  let inFlight = 0, most = 0
+  const engine = { name: 'x', async transcribe(wav: Buffer) {
+    inFlight++; most = Math.max(most, inFlight)
+    const n = wav.readInt16LE(44 + 2) // which chunk (written into its first sample below)
+    await new Promise(r => setTimeout(r, n % 2 ? 5 : 40)) // odd chunks answer first
+    inFlight--
+    return { text: `第${n}段话说完了。` }
+  } }
+  const p = new LocalProvider({ engine, lang: 'zh', minSec: 1, maxSec: 1, parallel: 4 })
+  const got: string[] = []
+  await p.start(c => got.push(c.src), () => {})
+  for (let n = 0; n < 8; n++) { const b = Buffer.alloc(32000); for (let i = 0; i < 16000; i++) b.writeInt16LE(i === 1 ? n : (i % 2 ? 8000 : -8000), i * 2); p.push(b) }
+  await p.stop()
+  assert.ok(most >= 3, `at most ${most} at once`)
+  assert.deepEqual(got.slice(0, 7), [0, 1, 2, 3, 4, 5, 6].map(n => `第${n}段话说完了。`))
+})
+
+await check('the large model\'s timed sentences: kept in order inside the chunk, or spread by length when the times are off', () => {
+  assert.deepEqual(roomSegments([{ start: 0, text: '大家好。' }, { start: 3.5, text: '今天讲三件事。' }], 10), [{ start: 0, end: 3.5, text: '大家好。' }, { start: 3.5, end: 10, text: '今天讲三件事。' }])
+  const spread = roomSegments([{ start: 8, text: 'ab' }, { start: 2, text: 'abcdef' }], 8)!
+  assert.deepEqual(spread.map(x => [x.start, x.end]), [[0, 2], [2, 8]])
+  assert.deepEqual(roomSegments([], 5), [])
+  assert.equal(roomSegments(undefined, 5), undefined)
 })
 
 await check('a live room link gives its room number (and nothing else does)', () => {

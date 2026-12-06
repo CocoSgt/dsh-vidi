@@ -125,7 +125,13 @@ export function Settings(props: {
   useEffect(() => {
     if (!open) return
     // (A drop-down's list sits outside the panel, at the page's top level.)
-    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.dshl-options')) onOpen(false) }
+    // The whole path of the event, not just its target: inside a host that wraps the page (shadow DOM), the
+    // target is the wrapper and a click on a drop-down in the panel looked like a click outside it.
+    const close = (e: MouseEvent) => {
+      const path = e.composedPath?.() ?? [e.target]
+      const inside = path.some(n => n === box.current || (n instanceof Element && n.classList.contains('dshl-options')))
+      if (!inside) onOpen(false)
+    }
     window.addEventListener('mousedown', close)
     return () => window.removeEventListener('mousedown', close)
   }, [open, onOpen])

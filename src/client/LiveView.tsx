@@ -1044,6 +1044,8 @@ export function LiveView(props: LiveViewInjected) {
             <Player ref={player}
               src={job.status === 'resolving' || job.status === 'error' ? null : `/live/media/${encodeURIComponent(job.id)}/${job.hls ?? 'hls'}/index.m3u8`}
               quality={job.source === 'url' && job.heights?.length ? { heights: job.heights.filter(h => h <= 2160), current: job.height ?? 720, onChange: h => void post('quality', { jobId: job.id, height: h }).then(setJob).catch(() => {}) } : undefined}
+              // A file on this computer is opened to be transcribed: it does not start playing (or sound) by itself.
+              autoPlay={job.source !== 'file'}
               live={job.status === 'running'} vod={job.vod} duration={job.duration} subsAt={subs.state === 'off' ? undefined : subs.at}
               waitingText={job.status === 'resolving' ? statusText : t('player.waiting')}
               preview={job.preview && job.status === 'running' ? `/live/api/preview?jobId=${encodeURIComponent(job.id)}` : undefined}

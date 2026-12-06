@@ -37,7 +37,9 @@ Transcription is online: it needs a key for one speech service (OpenAI, Google G
 
 Set separately under the gear:
 
-- **Transcription**: speech to text, online. OpenAI by default (Google Gemini when there is no OpenAI key); or Groq, SiliconFlow, Zhipu GLM and others. Gemini also offers a large model (gemini-4-carbon) for noisy rooms, such as a talk recorded from the audience: slower and dearer, but it keeps to the speaker and marks what it cannot make out instead of guessing.
+- **Transcription**: speech to text, online. OpenAI by default (Google Gemini when there is no OpenAI key); or Groq, SiliconFlow, Zhipu GLM and others. Gemini also offers a large model (gemini-4-carbon, "Google · large model") for noisy rooms, such as a talk recorded from the audience: dearer, but it keeps to the speaker on stage, leaves out people talking near the phone and marks what it cannot make out instead of guessing.
+
+A file opened from this computer is transcribed as fast as the service answers (the file is read directly, several pieces at once; a 26-minute recording takes about 3 minutes); it does not start playing by itself.
 - **Subtitle model**: polishing, translation, glossary. DeepSeek by default; the list shows every model configured in DSH and marks the ones that read images.
 
 Online transcription uses the model providers you have set up in DSH (Models page) — OpenAI, Google, Groq, SiliconFlow, Zhipu GLM: their key and address work as they are, whatever the key is called. A service DSH doesn't have yet can get a key right on the video page; it is checked, then saved in DSH.

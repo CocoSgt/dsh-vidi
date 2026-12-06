@@ -28,6 +28,14 @@ const FILE_LIKE = /\.(mp4|m4v|mov|mkv|webm|mp3|m4a|aac|wav|flac|ogg)(\?|$)/i
 
 /** Pace for subtitles: stop reading ahead once recognition or translation is this far behind (seconds / lines). */
 const AHEAD_MAX_SEC = 30
+/**
+ * A picture that changes once a second (audio-only sources): cheapest encoding, a keyframe at every 2 s segment.
+ * zerolatency (no lookahead, no B-frames) puts the first frame at the start: otherwise ffmpeg reading the
+ * playlist back (the MP4 made at the end, thumbnails) gave up looking for the picture and left it out.
+ */
+const STILL_X264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'stillimage,zerolatency', '-bf', '0', '-r', '1', '-g', '2', '-pix_fmt', 'yuv420p']
+/** A local file: audio cut but not yet recognised, at most (s) — enough to keep several requests in flight. */
+const FAST_AHEAD_SEC = 300
 const AHEAD_MAX_LINES = 10
 /**
  * A live stream that drops (the streamer's connection, the network, an expired stream address) is fetched
@@ -464,28 +472,29 @@ export class LiveJob extends EventEmitter {
     // A live stream from a link may drop and be fetched again: the playlist stays open until the recording is finished.
     const live = this.opts.source === 'url' && !this.vod
     mkdirSync(hls, { recursive: true })
-    // Audio-only sources get a generated picture (waveform) so they play and export as video.
+    // Audio-only sources get a generated picture (waveform) so they play and export as video. It is drawn
+    // once a second (not 25 times): a 26-minute recording used to keep five cores busy for a minute and a half.
     // H.264 copies straight into HLS; other codecs (AV1, VP9, HEVC) are re-encoded so every browser can play them.
     const h264 = !input.vcodec || /^(h264|avc)/i.test(input.vcodec)
     // A podcast cover: centred on the dark background with a slim waveform under it.
     const coverIn = input.args.filter(a => a === '-i').length
     const picture = input.video
       ? ['-map', input.video, ...(h264 ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-vf', 'scale=-2:min(720\\,ih)', '-pix_fmt', 'yuv420p', '-g', '50', ...(input.fps ? ['-r', String(input.fps), '-tune', 'zerolatency'] : [])])]
-      : input.cover ? ['-loop', '1', '-framerate', '25', '-i', input.cover, '-filter_complex', [
-          'color=c=0x0f1420:s=1280x720:r=25[bg]',
+      : input.cover ? ['-loop', '1', '-framerate', '1', '-i', input.cover, '-filter_complex', [
+          'color=c=0x0f1420:s=1280x720:r=1[bg]',
           `[${coverIn}:v]scale=-2:460,format=rgba[c]`,
-          `[${input.audio}]aformat=channel_layouts=mono,showwaves=s=1280x120:mode=cline:rate=25:colors=white:scale=cbrt:draw=full,format=rgba,colorchannelmixer=rr=0.56:gg=0.71:bb=1:aa=0.7[w]`,
+          `[${input.audio}]aformat=channel_layouts=mono,showwaves=s=1280x120:mode=cline:rate=1:colors=white:scale=cbrt:draw=full,format=rgba,colorchannelmixer=rr=0.56:gg=0.71:bb=1:aa=0.7[w]`,
           '[bg][c]overlay=(W-w)/2:70[b1]',
           '[b1][w]overlay=0:570:shortest=1,format=yuv420p[wv]',
         ].join(';'),
-         '-map', '[wv]', '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'stillimage', '-g', '50']
+         '-map', '[wv]', ...STILL_X264]
       : ['-filter_complex', [
-          'color=c=0x0f1420:s=1280x720:r=25[bg]',
+          'color=c=0x0f1420:s=1280x720:r=1[bg]',
           // showwaves ignores hex colours in some builds, so draw white and tint it.
-          `[${input.audio}]aformat=channel_layouts=mono,showwaves=s=1280x420:mode=cline:rate=25:colors=white:scale=cbrt:draw=full,format=rgba,colorchannelmixer=rr=0.56:gg=0.71:bb=1:aa=0.85[w]`,
+          `[${input.audio}]aformat=channel_layouts=mono,showwaves=s=1280x420:mode=cline:rate=1:colors=white:scale=cbrt:draw=full,format=rgba,colorchannelmixer=rr=0.56:gg=0.71:bb=1:aa=0.85[w]`,
           '[bg][w]overlay=0:150:shortest=1,format=yuv420p[wv]',
         ].join(';'),
-         '-map', '[wv]', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '50']
+         '-map', '[wv]', ...STILL_X264]
     const args = [
       '-hide_banner', '-loglevel', 'warning', '-nostdin', ...input.args,
       // Playback + recording.
@@ -711,19 +720,25 @@ export class LiveJob extends EventEmitter {
     if (this.subs.state === 'running' || this.status === 'error') return
     if (opts) Object.assign(this.opts, opts)
     this.deps.glossary.setTargets(this.opts.tgtLangs)
+    let at = Math.max(0, from ?? this.subs.at)
+    // A file on this computer is read as it is, as fast as recognition goes: it neither waits for the
+    // copy made for the player nor follows playback.
+    const direct = this.fromFile()
+    let input: string[]
+    if (direct) input = at > 0.05 ? ['-ss', String(at), '-i', direct] : ['-i', direct]
+    else {
     // Wait for the first recorded segment.
     for (let i = 0; i < 240 && !this.segments().length && (this.status as JobStatus) !== 'error'; i++) await new Promise(r => setTimeout(r, 500))
     const segs = this.segments()
     if (!segs.length) return
-    let at = Math.max(0, from ?? this.subs.at)
     const finished = readFileSync(this.m3u8, 'utf8').includes('#EXT-X-ENDLIST')
     // A growing playlist can't be seeked; start at the segment that contains `at` instead.
-    let input: string[]
     if (finished) input = this.seekable(at)
     else {
       const i = Math.max(0, segs.findLastIndex(sg => sg.start <= at))
       at = segs[i]!.start
       input = ['-live_start_index', String(i), '-max_reload', '100000', '-i', this.m3u8]
+    }
     }
     let provider: SpeechProvider
     try { provider = this.deps.makeProvider() } catch (err) {
@@ -772,12 +787,12 @@ export class LiveJob extends EventEmitter {
       }
     })
     rd.stderr!.on('data', (d: Buffer) => appendFileSync(join(this.deps.dir, 'ffmpeg.log'), d))
-    rd.on('exit', () => {
+    rd.on('exit', code => {
       clearInterval(tick)
       if (this.reader !== rd) return
       this.reader = undefined
-      // Read to the end of a finished recording: subtitles are done.
-      void this.endRun(this.captureDone ? 'done' : 'paused')
+      // Read to the end of a finished recording (or of the file itself): subtitles are done.
+      void this.endRun(this.captureDone || (direct && code === 0) ? 'done' : 'paused')
     })
   }
 
@@ -891,8 +906,16 @@ export class LiveJob extends EventEmitter {
     return `${this.cues.length}:${this.cues.filter(c => c.final).length}:${this.provider?.backlog?.()?.toFixed(1)}:${this.pendingTranslations}:${this.polisher.backlog}`
   }
 
+  /** The local file this video was opened from, while it is there (read directly for subtitles). */
+  fromFile(): string | undefined {
+    return this.opts.source === 'file' && existsSync(this.opts.url) ? this.opts.url : undefined
+  }
+
   /** Is recognition or translation too far behind the media read so far? (`slack` < 1 waits until it is well caught up.) */
   private behind(slack = 1): boolean {
+    // A file read as fast as it goes: only keep recognition supplied (several chunks in flight); translation
+    // and polishing follow behind and are finished when the run ends.
+    if (this.fromFile() && !this.provider?.queuedAudio) return (this.provider?.backlog?.() ?? 0) > FAST_AHEAD_SEC * slack
     // A real-time engine (live interpretation) is waited on only for audio it has not been sent yet: it
     // needs a steady stream to finish its lines, and polishing them can fall behind (it catches up later).
     if (this.provider?.queuedAudio) return this.provider.queuedAudio() > AHEAD_MAX_SEC * slack

@@ -303,15 +303,19 @@ export function apply(ctx: Context, config: Config): void {
       const key = () => keys.get(svc.key)
       const base = keys.bases.get(svc.key) ?? svc.base
       const large = svc.id === 'gemini-large'
-      const engine = svc.kind === 'gemini' ? geminiEngine(large ? config.geminiLargeModel : config.geminiModel, key, (model, u) => usage.add('gemini', model, u), log)
+      const engine = svc.kind === 'gemini' ? geminiEngine(large ? config.geminiLargeModel : config.geminiModel, key, (model, u) => usage.add('gemini', model, u), log, { room: large })
         : svc.kind === 'deepgram' ? deepgramEngine(svc.model, key)
           : svc.kind === 'elevenlabs' ? elevenLabsEngine(svc.model, key)
             : svc.kind === 'dashscope' ? dashscopeEngine(base!, svc.model, key)
               : svc.kind === 'volc' ? volcEngine(svc.model, key)
                 : whisperApiEngine({ ...svc, base }, svc.model, key)
-      // The large model hears more of the talk at once (context through a noisy stretch): longer chunks.
+      // The large model hears more of the talk at once (context through a noisy stretch): longer chunks
+      // (20–35 s did best on an audience recording; shorter while watching in real time). A file on this
+      // computer is read as fast as it goes, several chunks at once.
+      const file = opts.source === 'file'
+      const [minSec, maxSec] = large ? (opts.mode === 'realtime' ? [6, 20] : [20, 35]) : [3, 10]
       return new LocalProvider({
-        engine, lang: opts.srcLang === 'auto' ? 'auto' : opts.srcLang, minSec: large ? 6 : 3, maxSec: large ? 20 : 10,
+        engine, lang: opts.srcLang === 'auto' ? 'auto' : opts.srcLang, minSec, maxSec, parallel: file ? 4 : 1,
         prompt: (start, end) => job ? job.asrHint(start, end, glossary.forAsr()) : (glossary.forAsr() ? `Glossary: ${glossary.forAsr()}.` : ''),
       })
     }
@@ -592,7 +596,8 @@ export function apply(ctx: Context, config: Config): void {
         return send(res, 200, {
           deps, translator: translator.available, langs: LANGS, defaultTargetLang: config.defaultTargetLang, dataDir: config.dataDir,
           providers: [
-            ...SERVICES.map(s => ({ id: s.id, vendor: s.key, model: s.modelLabel ?? s.model, label: s.label, online: true, region: s.region, ready: keys.info(s.key).set, key: keys.info(s.key), keyUrl: s.keyUrl })),
+            // The large Gemini model is its own entry in the first list (it shares Google's key).
+            ...SERVICES.map(s => ({ id: s.id, vendor: s.id === 'gemini-large' ? 'gemini-large' : s.key, model: s.modelLabel ?? s.model, label: s.label, online: true, region: s.region, ready: keys.info(s.key).set, key: keys.info(s.key), keyUrl: s.keyUrl })),
           ],
           defaultEngine: defaultEngine(),
           keysShared: !!keys.creds,
