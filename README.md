@@ -42,6 +42,12 @@ Set separately under the gear:
 
 Online transcription uses the model providers you have set up in DSH (Models page) — OpenAI, Google, Groq, SiliconFlow, Zhipu GLM: their key and address work as they are, whatever the key is called. A service DSH doesn't have yet can get a key right on the video page; it is checked, then saved in DSH.
 
+## Three-way proofreading
+
+After transcribing, the **Proofread** tab (next to Subtitles and Terms) checks the lines against the sound and photos from the event (slides, name cards): choose pictures or give a folder, then **Proofread**. It runs about 90 s at a time: each stretch goes to Gemini (gemini-4-carbon by default; setting `proofreadModel`) with its own sound, the pictures closest to it and its lines. Names, terms and numbers are spelled as on the pictures, misheard words fixed from the sound. Every change is listed (before → after, why) with a way back, and can be downloaded as Markdown (`proofread.md` in the video's folder). In the chat: tool `live_proofread`. Needs a Google key.
+
+Markdown and text transcripts can be downloaded with or without timestamps.
+
 ## Restreaming
 
 In the player, open **Restream**, add a platform (paste the server address and stream key from the platform's own streaming tool — e.g. Bilibili 直播姬, Douyin 直播伴侣, WeChat Channels Assistant), tick the ones to use and start. It starts from where you are watching, with the subtitles you see; for a live stream that is a few seconds behind live, so the lines are ready. Stream keys stay on this computer.

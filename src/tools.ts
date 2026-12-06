@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { LiveJob } from './job.ts'
 import type { Cue, JobOptions } from './types.ts'
+import type { ProofState } from './proofread.ts'
 
 /** What the tools need from the plugin. */
 export interface ToolHost {
@@ -14,6 +15,9 @@ export interface ToolHost {
   downloadOriginal(sessionId: string, job: LiveJob): { status: string; file?: string }
   /** Default subtitle options for new runs. */
   subsDefaults(): Pick<JobOptions, 'tgtLangs' | 'srcLang' | 'provider' | 'mode'>
+  /** Start three-way proofreading of the video's lines (pictures: files or folders). */
+  proofread(job: LiveJob, images?: string[]): ProofState
+  proofreadState(job: LiveJob): ProofState
   dataDir: string
 }
 
@@ -99,6 +103,26 @@ export function registerTools(ctx: Context, host: ToolHost): void {
       params: {},
       title: () => 'Video status',
       async execute(_a, sid) { return brief(need(sid)) },
+    }),
+    define({
+      name: 'live_proofread',
+      description: 'Three-way proofreading of the open video\'s subtitles: its sound, photos from the event (slides, name cards: give image files or folders) and the transcript go to a model that hears and sees, a stretch at a time; it fixes names, terms, numbers and misheard words line by line (changed lines are marked edited and translated again). Runs in the background: call with action "status" to follow it and read the changes. Needs a Google Gemini key.',
+      params: {
+        action: { type: 'string', enum: ['start', 'status'], description: '"start" (default) or "status"' },
+        images: { type: 'array', items: { type: 'string' }, description: 'Picture files or folders (absolute paths or ~/…); omit to reuse the last ones or to use none' },
+      },
+      title: a => (a.action === 'status' ? 'Proofreading status' : 'Proofread subtitles against sound and pictures'),
+      kind: 'edit',
+      async execute(a, sid) {
+        const job = need(sid)
+        const images = Array.isArray(a.images) ? (a.images as unknown[]).map(String) : undefined
+        const st = a.action === 'status' ? host.proofreadState(job) : host.proofread(job, images)
+        return {
+          status: st.status, stage: st.stage, done: st.done, total: st.total, model: st.model, pictures: st.images.length, error: st.error,
+          changes: st.changes.filter(c => !c.undone).map(c => ({ at: CLOCK(c.start), before: c.before, after: c.after, why: c.why })),
+          changeList: `${job.summary().dir}/proofread.md`,
+        }
+      },
     }),
     define({
       name: 'live_transcript',

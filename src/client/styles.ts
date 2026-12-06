@@ -681,6 +681,26 @@ body > .dshl-menu { z-index: 2147483002; }
 .dshl-read .dshl-interlude .ts:hover { color: var(--ink); border-color: var(--accent); }
 
 /* Glossary (kept by the model) */
+.dshl-proof { gap: 14px; }
+.dshl-proof .note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.dshl-proof .grp { display: grid; gap: 8px; }
+.dshl-proof .cap { display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 12px; font-weight: 550; }
+.dshl-proof .row { display: flex; gap: 8px; align-items: center; }
+.dshl-proof .row .progress { flex: 1; }
+.dshl-proof .path { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line, #e5e4df); border-radius: 6px; background: transparent; color: var(--ink); font-size: 12.5px; }
+.dshl-proof .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.dshl-proof .chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 2px 6px; border-radius: 6px; background: var(--track); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dshl-proof .chip button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; }
+.dshl-proof .bad { margin: 0; color: #c2410c; font-size: 12.5px; }
+.dshl-proof .list { display: grid; gap: 2px; margin: 0 -8px; }
+.dshl-proof .change { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; padding: 8px; border-radius: 8px; }
+.dshl-proof .change:hover { background: var(--hover); }
+.dshl-proof .change.undone { opacity: .5; }
+.dshl-proof .change .ts { border: 0; background: none; padding: 0; color: var(--muted); cursor: pointer; font-size: 12px; font-variant-numeric: tabular-nums; }
+.dshl-proof .change .body { display: grid; gap: 2px; font-size: 13.5px; line-height: 1.55; }
+.dshl-proof .change del { color: var(--muted); }
+.dshl-proof .change ins { text-decoration: none; }
+.dshl-proof .change .why { color: var(--muted); font-size: 12px; }
 .dshl-gl2 { display: grid; align-content: start; gap: 2px; margin: 0 -8px; }
 .dshl-gl2 .term { padding: 8px; border-radius: 8px; }
 .dshl-gl2 .term:hover { background: var(--hover); }

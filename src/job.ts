@@ -1041,6 +1041,32 @@ export class LiveJob extends EventEmitter {
     return true
   }
 
+  /**
+   * Replace a finished line's original text (proofreading, or undoing it): the line is marked edited so
+   * later polishing leaves it alone, and its translations are made again from the new text.
+   */
+  correctCue(id: number, text: string): Cue | undefined {
+    const cue = this.cues.find(c => c.id === id)
+    const next = text.trim()
+    if (!cue || !cue.final || !next || next === cue.src) return undefined
+    cue.src = next
+    cue.edited = true
+    this.record(cue)
+    this.emit('cue', cue)
+    if (this.targets().length && !this.closing.signal.aborted) this.translate(cue)
+    return cue
+  }
+
+  /** Count a model call made for this video (proofreading) in its usage. */
+  addUsage(provider: string, model: string, u: { inputTokens?: number; outputTokens?: number }): void {
+    this.deps.usage.add(provider, model, u)
+  }
+
+  /** The video's glossary as prompt text (terms and their translations). */
+  glossaryText(): string {
+    return this.deps.glossary.forPrompt()
+  }
+
   /** Append a finished cue (with its translation, if any) to cues.jsonl. */
   private record(cue: Cue): void {
     appendFileSync(join(this.deps.dir, 'cues.jsonl'), JSON.stringify(cue) + '\n')
@@ -1313,8 +1339,8 @@ export class LiveJob extends EventEmitter {
   }
 
   /** On-demand export for the UI (any line selection and format). */
-  exportText(langs: string[], format: ExportFormat): string {
-    return exportCues(this.cues, langs, format, this.title, this.interludes)
+  exportText(langs: string[], format: ExportFormat, opts: { times?: boolean } = {}): string {
+    return exportCues(this.cues, langs, format, this.title, this.interludes, opts)
   }
 
   // ── Media helpers for tools and extensions ──

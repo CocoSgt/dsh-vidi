@@ -60,7 +60,9 @@ function join(parts: string[]): string {
  * the original only, ['zh'] for one translation, ['zh', 'src'] bilingual,
  * ['zh', 'ja', 'src'] multilingual.
  */
-export function exportCues(cues: Cue[], langs: string[], format: ExportFormat, title = '', interludes: Interlude[] = []): string {
+export function exportCues(cues: Cue[], langs: string[], format: ExportFormat, title = '', interludes: Interlude[] = [], opts: { times?: boolean } = {}): string {
+  /** Transcripts (txt, md) without timestamps: paragraphs only, with the speaker when known. */
+  const times = opts.times !== false
   const rows = cues.filter(c => c.final && lines(c, langs).length)
   // Each line lasts until the next one when only a short gap lies between (no flicker while someone talks).
   const endOf = (i: number) => {
@@ -75,14 +77,17 @@ export function exportCues(cues: Cue[], langs: string[], format: ExportFormat, t
   const head = md && title ? `# ${title}\n\n` : title ? `${title}\n\n` : ''
   const items: { at: number; text: string }[] = paragraphs(rows).map(p => {
     const who = p[0]!.speaker
-    const ts = md ? `**${who ? `${who} · ` : ''}${clock(p[0]!.start)}**` : `[${who ? `${who} ` : ''}${clock(p[0]!.start)}]`
+    const ts = !times ? (who ? (md ? `**${who}**` : `${who}：`) : '')
+      : md ? `**${who ? `${who} · ` : ''}${clock(p[0]!.start)}**` : `[${who ? `${who} ` : ''}${clock(p[0]!.start)}]`
     // Each language as its own block, one sentence per line.
     const blocks = [...new Set(langs.map(l => sentencesOf(p.map(c => ({ start: c.start, text: (l === 'src' ? c.src : c.tr?.[l] ?? '').trim() })).filter(x => x.text))
       .map(x => x.text).join(md ? '  \n' : '\n')).filter(Boolean))]
-    return { at: p[0]!.start, text: md ? `${ts}\n\n${blocks.join('\n\n')}` : `${ts}\n${blocks.join('\n\n')}` }
+    const body = blocks.join('\n\n')
+    return { at: p[0]!.start, text: !ts ? body : md ? `${ts}\n\n${body}` : `${ts}\n${body}` }
   })
   // Stretches with no speech, in their place: "〔1:16:25–1:19:10 · 2 分 45 秒没有讲话：短片……〕".
-  for (const g of interludes) items.push({ at: g.from, text: md ? `*${interludeLine(g)}*` : interludeLine(g) })
+  // (Without timestamps they are left out: the line is mostly times.)
+  if (times) for (const g of interludes) items.push({ at: g.from, text: md ? `*${interludeLine(g)}*` : interludeLine(g) })
   return head + items.sort((a, b) => a.at - b.at).map(x => x.text).join('\n\n') + '\n'
 }
 

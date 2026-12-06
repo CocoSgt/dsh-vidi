@@ -17,6 +17,7 @@ import { useVoiceover, type DubView } from './dub.ts'
 import { Player, type CueLike, type PlayerHandle, type PlayerMenu } from './Player.tsx'
 import { vidiUi, type VidiView } from './extensions.ts'
 import { RestreamPanel, type RestreamStatus } from './RestreamPanel.tsx'
+import { ProofreadPanel } from './ProofreadPanel.tsx'
 import { engineLabel, Settings, type Browser, type Provider, type UpdateInfo } from './Settings.tsx'
 import { loadStyle, reconcile, saveStyle, type SubStyle } from './subStyle.tsx'
 
@@ -860,7 +861,7 @@ export function LiveView(props: LiveViewInjected) {
   const transcriptBox = (
     <>
       <div className="dshl-sidetabs" role="tablist">
-        {(['transcript', 'glossary'] as Tab[]).map(k => (
+        {(['transcript', 'glossary', 'proof'] as Tab[]).map(k => (
           <button key={k} role="tab" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t(`tab.${k}` as LiveKey)}</button>
         ))}
         {job && extPanels.map(p => (
@@ -950,6 +951,7 @@ export function LiveView(props: LiveViewInjected) {
       )}
 
       {job && view && extPanels.filter(p => p.id === tab).map(p => <div key={p.id} className="dshl-panel dshl-ext"><Guard name={`tab ${p.id}`} message={t('ext.failed')}>{p.render(view)}</Guard></div>)}
+      {tab === 'proof' && job && <Guard name="proofread" message={t('ext.failed')}><ProofreadPanel jobId={job.id} hasKey={!!providers.find(p => p.vendor === 'gemini')?.ready} seek={s => player.current?.seek(s)} openSettings={() => setSettingsOpen(true)} t={t} /></Guard>}
       {tab === 'glossary' && job && <Guard name="glossary" message={t('ext.failed')}><GlossaryPanel jobId={job.id} terms={terms} targets={job.tgtLangs} langName={langName} t={t} onTerms={setTerms} /></Guard>}
     </>
   )
@@ -1306,6 +1308,9 @@ function DownloadPanel(props: {
   const [withSubs, setWithSubs] = useState(job.subs?.state !== 'off' && ownLines.length > 0)
   const [subLines, setSubLines] = useState<string[]>(lines)
   const [fmt, setFmt] = useState<'srt' | 'vtt' | 'txt' | 'md'>('srt')
+  // Transcripts (text, Markdown) with or without timestamps.
+  const [times, setTimes] = useState(true)
+  const timeless = !times && (fmt === 'md' || fmt === 'txt')
   const title = (job.title ?? 'video').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80)
   const subsLabel = ownLines.map(langName).join(' + ')
   const qLabel = fileSource ? t('dl.q.file') : t(quality === 'original' ? 'dl.q.original' : 'dl.q.recording')
@@ -1405,9 +1410,18 @@ function DownloadPanel(props: {
               {(['srt', 'vtt', 'txt', 'md'] as const).map(f => <button key={f} className={fmt === f ? 'on' : ''} onClick={() => setFmt(f)}>{t(`dl.fmt.${f}` as LiveKey)}</button>)}
             </div>
           </div>
+          {(fmt === 'md' || fmt === 'txt') && (
+            <div className="grp">
+              <span className="cap">{t('dl.times')}</span>
+              <div className="dshl-seg wide">
+                <button className={times ? 'on' : ''} onClick={() => setTimes(true)}>{t('dl.times.on')}</button>
+                <button className={!times ? 'on' : ''} onClick={() => setTimes(false)}>{t('dl.times.off')}</button>
+              </div>
+            </div>
+          )}
           {ownSubLines.length > 0 && (
-            <a className="dshl-btn block primary" download={`${title}（${ownSubLines.map(langName).join('+')}）.${fmt}`}
-              href={`/live/api/export?jobId=${encodeURIComponent(job.id)}&langs=${ownSubLines.join(',')}&format=${fmt}`}>
+            <a className="dshl-btn block primary" download={`${title}（${ownSubLines.map(langName).join('+')}${timeless ? `，${t('dl.times.off')}` : ''}）.${fmt}`}
+              href={`/live/api/export?jobId=${encodeURIComponent(job.id)}&langs=${ownSubLines.join(',')}&format=${fmt}${timeless ? '&times=0' : ''}`}>
               <Icon.download /> {t('dl.go').replace('{what}', `${ownSubLines.map(langName).join(' + ')} · ${t(`dl.fmt.${fmt}` as LiveKey)}`)}
             </a>
           )}

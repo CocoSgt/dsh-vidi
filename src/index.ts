@@ -12,6 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { checkDeps } from './deps.ts'
 import { ensureBrewPath, Setup } from './setup.ts'
+import { changesMarkdown, Proofreader } from './proofread.ts'
 import { exportCues, type ExportFormat } from './export.ts'
 import { Glossary } from './glossary.ts'
 import { LiveJob, openedAt } from './job.ts'
@@ -21,7 +22,7 @@ import { KeyStore, type Credentials, type DshProvider } from './keys.ts'
 import { installedBrowsers, type CookieChoice } from './sites.ts'
 import { LocalProvider } from './providers/local.ts'
 import { OpenAIProvider } from './providers/openai.ts'
-import { dashscopeEngine, deepgramEngine, elevenLabsEngine, geminiEngine, SERVICES, service, speechServiceOf, verifyKey, volcEngine, whisperApiEngine } from './providers/cloud.ts'
+import { dashscopeEngine, deepgramEngine, elevenLabsEngine, geminiEngine, pickGeminiModel, SERVICES, service, speechServiceOf, verifyKey, volcEngine, whisperApiEngine } from './providers/cloud.ts'
 import { OpenAITranslateProvider, TRANSLATE_TARGETS } from './providers/openai-translate.ts'
 import { startOverlay } from './overlay.ts'
 import { LANGS, Translator, type LlmHandle } from './translate.ts'
@@ -70,6 +71,7 @@ export interface Config {
   openaiModel: string
   geminiModel: string
   geminiLargeModel: string
+  proofreadModel: string
 }
 
 export const Config: z<Config> = z.object({
@@ -85,6 +87,7 @@ export const Config: z<Config> = z.object({
   openaiModel: z.string().default('gpt-live-transcribe').description('OpenAI realtime transcription model.'),
   geminiModel: z.string().default('auto').description('Gemini model for online subtitles ("auto" picks Gemini Transcribe, else the newest Flash model your key can use).'),
   geminiLargeModel: z.string().default('large').description('Gemini large model for hard recordings (noisy rooms): "large" picks gemini-4-carbon, else the newest Pro model your key can use.'),
+  proofreadModel: z.string().default('large').description('Gemini model for three-way proofreading (sound + event photos + transcript): "large" = as above.'),
 }) as never
 
 const MIME: Record<string, string> = {
@@ -312,6 +315,31 @@ export function apply(ctx: Context, config: Config): void {
         prompt: (start, end) => job ? job.asrHint(start, end, glossary.forAsr()) : (glossary.forAsr() ? `Glossary: ${glossary.forAsr()}.` : ''),
       })
     }
+  }
+
+  /** One proofreader per video (its state is kept in the video's folder). */
+  const proofreaders = new Map<string, Proofreader>()
+  const proofreaderFor = (job: LiveJob): Proofreader => {
+    let pr = proofreaders.get(job.id)
+    if (!pr) {
+      const dir = job.summary().dir
+      pr = new Proofreader({
+        id: job.id, get cues() { return job.cues }, get title() { return job.title ?? job.id }, dir: () => dir,
+        audio: (a, b) => job.audio(a, b), correctCue: (id, text) => job.correctCue(id, text),
+        addUsage: (p, m, u) => job.addUsage(p, m, u), glossaryText: () => job.glossaryText(),
+      }, {
+        key: () => keys.get('gemini'),
+        model: async () => {
+          const want = config.proofreadModel
+          if (want !== 'large' && want !== 'auto') return want
+          return pickGeminiModel(keys.get('gemini')!, want)
+        },
+        log,
+        onState: s => job.emit('proofread', s),
+      })
+      proofreaders.set(job.id, pr)
+    }
+    return pr
   }
 
   /** First non-internal IPv4 address, for push instructions shown to the user. */
@@ -974,13 +1002,35 @@ export function apply(ctx: Context, config: Config): void {
         await new Promise<void>((ok, fail) => { const w = createWriteStream(path); req.pipe(w); w.on('finish', ok); w.on('error', fail); req.on('error', fail) })
         return send(res, 200, { path, bytes: statSync(path).size })
       }
+      if (route === 'proofread' || route === 'proofread/changes') {
+        // Three-way proofreading. GET: state ({ jobId }). POST { jobId, action: 'start', images?, from? } | 'stop' |
+        // 'images' (choose pictures: files or folders) | 'undo' (id). GET proofread/changes: the change list as Markdown.
+        const b = req.method === 'POST' ? await readJson(req) : {}
+        const job = jobs.get(String(b.jobId ?? url.searchParams.get('jobId') ?? ''))
+        if (!job) return send(res, 404, { error: 'no such job' })
+        const pr = proofreaderFor(job)
+        if (route === 'proofread/changes') {
+          res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': `attachment; filename="${job.id}.proofread.md"`, 'cache-control': 'no-store' })
+          res.end(changesMarkdown(job.title ?? job.id, pr.state))
+          return
+        }
+        if (req.method !== 'POST') return send(res, 200, pr.view())
+        const images = Array.isArray(b.images) ? (b.images as unknown[]).map(String).map(p => p.startsWith('~') ? join(homedir(), p.slice(1)) : p) : undefined
+        if (b.action === 'stop') { pr.stop(); return send(res, 200, pr.view()) }
+        if (b.action === 'images') return send(res, 200, pr.setImages(images ?? []))
+        if (b.action === 'undo') return send(res, pr.undo(Number(b.id)) ? 200 : 400, pr.view())
+        await keys.refresh()
+        return send(res, 200, pr.start({ images, from: typeof b.from === 'number' ? b.from : undefined }))
+      }
       if (route === 'export') {
         const job = jobs.get(url.searchParams.get('jobId') ?? '')
         if (!job) return send(res, 404, { error: 'no such job' })
         const langs = (url.searchParams.get('langs') ?? 'src').split(',').filter(Boolean)
         const format = (['srt', 'vtt', 'txt', 'md'].includes(url.searchParams.get('format') ?? '') ? url.searchParams.get('format') : 'srt') as ExportFormat
-        const body = job.exportText(langs, format)
-        const fname = `${job.id}.${langs.join('+')}.${format}`
+        // times=0: a transcript (md, txt) without timestamps.
+        const times = url.searchParams.get('times') !== '0'
+        const body = job.exportText(langs, format, { times })
+        const fname = `${job.id}.${langs.join('+')}${times ? '' : '.notime'}.${format}`
         res.writeHead(200, { 'content-type': `${MIME['.' + format] ?? 'text/plain; charset=utf-8'}`, 'content-disposition': `attachment; filename="${fname}"`, 'cache-control': 'no-store' })
         res.end(body)
         return
@@ -1034,6 +1084,8 @@ export function apply(ctx: Context, config: Config): void {
 
   registerTools(ctx, {
     dataDir: config.dataDir,
+    proofread: (job, images) => { void keys.refresh(); return proofreaderFor(job).start({ images }) },
+    proofreadState: job => proofreaderFor(job).view(),
     jobFor: sid => jobForConversation(sid),
     open: async (sid, target) => {
       await disarm()

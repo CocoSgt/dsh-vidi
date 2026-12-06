@@ -13,6 +13,8 @@ import { bilibiliRoom, layout, packet, placed, scrollX, toAss, toDanmaku, toXml,
 import { LiveJob, RECONNECT } from '../src/job.ts'
 import { breakBefore, endsSentence, interludeLine } from '../src/paragraphs.ts'
 import { exportCues } from '../src/export.ts'
+import { borrowsFrom, closestSlides, imageFiles, Proofreader, stretches } from '../src/proofread.ts'
+import { mkdirSync } from 'node:fs'
 
 let failed = 0
 const check = async (name: string, fn: () => void | Promise<void>) => {
@@ -42,6 +44,53 @@ await check('a stretch with no speech (a film) is found and shown in its place i
   assert.equal(interludeLine({ from: 4586, to: 4729, text: '短片：舞者在月亮前起舞' }), '〔1:16:26–1:18:49 · 2 分 23 秒没有讲话：短片：舞者在月亮前起舞〕')
   const md = exportCues(cues as never, ['src'], 'md', '', job.interludes)
   assert.ok(md.indexOf('感受一下') < md.indexOf('〔1:16:26') && md.indexOf('〔1:16:26') < md.indexOf('总结一下'), md)
+})
+
+await check('a transcript without timestamps: paragraphs with the speaker, no clock, no silence lines', () => {
+  const c = (id: number, start: number, end: number, src: string, speaker?: string) => ({ id, start, end, src, final: true, speaker })
+  const cues = [c(1, 61, 63, '大家好。', '闫俊杰'), c(2, 63, 66, '今天讲三件事。', '闫俊杰'), c(3, 300, 302, '谢谢。', '主持人')]
+  const md = exportCues(cues as never, ['src'], 'md', 'T', [{ from: 66, to: 300 }], { times: false })
+  assert.equal(md, '# T\n\n**闫俊杰**\n\n大家好。  \n今天讲三件事。\n\n**主持人**\n\n谢谢。\n')
+  assert.doesNotMatch(exportCues(cues.map(x => ({ ...x, speaker: undefined })) as never, ['src'], 'txt', '', [], { times: false }), /\d:\d\d/)
+  assert.match(exportCues(cues as never, ['src'], 'md', ''), /\*\*闫俊杰 · 1:01\*\*/)
+})
+
+await check('proofreading: stretches of about 90 s cut between lines; pictures picked by shared text; folders give their pictures', () => {
+  const c = (id: number, start: number) => ({ id, start, end: start + 5, src: `第${id}句`, final: true })
+  const segs = stretches(Array.from({ length: 40 }, (_, i) => c(i, i * 6)) as never)
+  assert.ok(segs.length >= 2 && segs.every(s => s.at(-1)!.end - s[0]!.start <= 120), String(segs.map(s => s.length)))
+  assert.equal(segs.flat().length, 40)
+  const slides = [{ file: 'a', name: 'a', text: 'MiniMax M3 强化学习 RL 训练框架', terms: ['MiniMax M3', 'Forge'] }, { file: 'b', name: 'b', text: '算力 集群 万卡', terms: ['万卡集群'] }]
+  assert.deepEqual(closestSlides(slides, '我们用两个月的时间做强化学习，在 M3 上').map(s => s.file), ['a'])
+  assert.deepEqual(closestSlides(slides, '今天天气不错'), [])
+  const dir = mkdtempSync(join(tmpdir(), 'pics-'))
+  for (const n of ['10.jpg', '2.JPG', 'x.txt', '.hidden.png']) writeFileSync(join(dir, n), '')
+  mkdirSync(join(dir, 'sub'))
+  assert.deepEqual(imageFiles([dir]).map(f => f.slice(dir.length + 1)), ['2.JPG', '10.jpg'])
+})
+
+await check('proofreading: a fix that repeats the neighbouring line is not taken; a real correction is', () => {
+  const prev = '然后，那具体来说呢，就是说，首先，我们先构建我们的infra，'
+  assert.equal(borrowsFrom('然后呢，可能80%的这个数据，从我们的集群', '我们先构建我们的infra，可能80%的这个基建，从我们的集群', [prev, '']), true)
+  assert.equal(borrowsFrom('我们先构建我们的模型，', '我们先构建我们的infra，', ['就是我们大家基本上', '然后呢，可能80%']), false)
+})
+
+await check('proofreading writes the fixes back, lists them, and an undo puts a line back', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pr-'))
+  const cues = [{ id: 1, start: 0, end: 4, src: '我们在做 mini max 的 m 三', final: true }, { id: 2, start: 4, end: 8, src: '用了两个月做强化学习', final: true }]
+  const job = {
+    id: 'j', title: 'T', cues, dir: () => dir, audio: async () => Buffer.alloc(100), glossaryText: () => '', addUsage() {},
+    correctCue(id: number, text: string) { const x = cues.find(c => c.id === id)!; x.src = text; (x as any).edited = true; return x as never },
+  }
+  const pr = new Proofreader(job, { key: () => 'k', model: async () => 'gemini-4-carbon', log() {}, onState() {} })
+  ;(pr as any).ask = async () => ({ fixes: [{ id: 1, text: '我们在做 MiniMax 的 M3', why: '按 PPT', source: 'picture' }, { id: 2, text: '两个', why: 'too short: refused' }] })
+  pr.start()
+  for (let i = 0; i < 50 && pr.state.status === 'running'; i++) await new Promise(r => setTimeout(r, 20))
+  assert.equal(pr.state.status, 'done')
+  assert.deepEqual(pr.state.changes.map(c => [c.id, c.after]), [[1, '我们在做 MiniMax 的 M3']])
+  assert.match(readFileSync(join(dir, 'proofread.md'), 'utf8'), /~~我们在做 mini max 的 m 三~~ → 我们在做 MiniMax 的 M3/)
+  assert.ok(pr.undo(1))
+  assert.equal(cues[0]!.src, '我们在做 mini max 的 m 三')
 })
 
 await check('a live room link gives its room number (and nothing else does)', () => {

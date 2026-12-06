@@ -206,7 +206,7 @@ export function volcEngine(resource: string, key: () => string | undefined): Chu
  * The model to use when the setting says "auto" (the transcribe model the key can use, else the newest Flash)
  * or "large" (Gemini 4 Carbon, else the newest Pro).
  */
-async function pickGeminiModel(apiKey: string, want: 'auto' | 'large'): Promise<string> {
+export async function pickGeminiModel(apiKey: string, want: 'auto' | 'large'): Promise<string> {
   const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=300', { headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(TIMEOUT) })
   if (!r.ok) await fail(r)
   const j = await r.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
