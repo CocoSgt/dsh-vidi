@@ -13,6 +13,7 @@ import { bilibiliRoom, layout, packet, placed, scrollX, toAss, toDanmaku, toXml,
 import { LiveJob, RECONNECT } from '../src/job.ts'
 import { breakBefore, endsSentence, interludeLine } from '../src/paragraphs.ts'
 import { exportCues } from '../src/export.ts'
+import { referencePrompt, seconds, splitReference, timeLines } from '../src/reference.ts'
 import { LocalProvider } from '../src/providers/local.ts'
 import { roomSegments } from '../src/providers/cloud.ts'
 import { borrowsFrom, closestSlides, imageFiles, Proofreader, stretches } from '../src/proofread.ts'
@@ -119,6 +120,18 @@ await check('the large model\'s timed sentences: kept in order inside the chunk,
   assert.deepEqual(spread.map(x => [x.start, x.end]), [[0, 2], [2, 8]])
   assert.deepEqual(roomSegments([], 5), [])
   assert.equal(roomSegments(undefined, 5), undefined)
+})
+
+await check('reference proofreading: times read and repaired, the reference cut at sentence ends, the rules in the prompt', () => {
+  assert.equal(seconds('02:05'), 125); assert.equal(seconds('1:02:05'), 3725); assert.equal(seconds('75.5'), 75.5); assert.equal(seconds('x'), undefined)
+  const ls = timeLines([{ t: '00:00', text: '大家好。' }, { t: '00:10', text: '第二句话比较长一些。' }, { t: '00:05', text: '时间倒退了。' }, { t: '00:30', text: '最后。' }], 100, 140)
+  assert.deepEqual(ls.map(l => Math.round(l.start)), [100, 110, 123, 130])
+  assert.ok(ls.every((l, i) => i === 0 || l.start >= ls[i - 1]!.start) && ls.at(-1)!.end <= 140)
+  assert.deepEqual(timeLines([{ text: '没有时间。' }, { text: '也没有。' }], 0, 10).map(l => l.start >= 0 && l.start < 10), [true, true])
+  const parts = splitReference('第一句。第二句。\n第三句。第四句。', 2)
+  assert.equal(parts.length, 2); assert.equal(parts.join(''), '第一句。第二句。\n第三句。第四句。'); assert.ok(parts[0]!.endsWith('。') || parts[0]!.endsWith('\n'))
+  const pr = referencePrompt({ title: 'T', reference: 'REF', pictures: 3 })
+  assert.match(pr, /绝不根据常识或照片猜/); assert.match(pr, /\[听不清\]/); assert.match(pr, /"t":"MM:SS"/); assert.ok(pr.endsWith('REF'))
 })
 
 await check('a live room link gives its room number (and nothing else does)', () => {

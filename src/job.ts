@@ -1080,6 +1080,44 @@ export class LiveJob extends EventEmitter {
     return cue
   }
 
+  /**
+   * Put these lines in place of the subtitles (a transcript proofread from a reference text). The lines
+   * there before are kept in cues-before-reference.json (the first time only) so they can be put back.
+   */
+  replaceCues(lines: { start: number; end: number; text: string }[]): void {
+    if (this.subs.state === 'running') throw new Error('pause the subtitles first')
+    const backup = join(this.deps.dir, 'cues-before-reference.json')
+    if (!existsSync(backup)) writeFileSync(backup, JSON.stringify(this.cues.filter(c => c.final)))
+    this.swapCues(lines.map(l => ({ id: 0, start: l.start, end: l.end, src: l.text, final: true, polished: true, edited: true })))
+  }
+
+  /** Put back the subtitles saved by replaceCues. */
+  restoreCues(): boolean {
+    const backup = join(this.deps.dir, 'cues-before-reference.json')
+    if (!existsSync(backup) || this.subs.state === 'running') return false
+    const old = JSON.parse(readFileSync(backup, 'utf8')) as Cue[]
+    this.swapCues(old)
+    rmSync(backup, { force: true })
+    return true
+  }
+
+  /** Drop every line and take these instead (new ids), translating what is missing. */
+  private swapCues(next: Cue[]): void {
+    const gone = this.cues.map(c => c.id)
+    if (gone.length) appendFileSync(join(this.deps.dir, 'cues.jsonl'), gone.map(id => JSON.stringify({ id, dropped: true })).join('\n') + '\n')
+    this.drafts.clear()
+    this.cues.splice(0, this.cues.length, ...next.map(c => ({ ...c, id: this.nextId++ })))
+    for (const c of this.cues) this.record(c)
+    this.emit('cues', this.cues)
+    this.save()
+    if (this.targets().length) void this.fill()
+  }
+
+  /** Where the sound is read from: the original file, the finished recording, or the playlist. */
+  mediaPath(): string {
+    return this.fromFile() ?? (existsSync(join(this.deps.dir, 'recording.mp4')) ? join(this.deps.dir, 'recording.mp4') : this.m3u8)
+  }
+
   /** Count a model call made for this video (proofreading) in its usage. */
   addUsage(provider: string, model: string, u: { inputTokens?: number; outputTokens?: number }): void {
     this.deps.usage.add(provider, model, u)

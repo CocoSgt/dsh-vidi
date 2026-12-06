@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { LiveJob } from './job.ts'
 import type { Cue, JobOptions } from './types.ts'
 import type { ProofState } from './proofread.ts'
+import type { RefState } from './reference.ts'
 
 /** What the tools need from the plugin. */
 export interface ToolHost {
@@ -18,6 +19,9 @@ export interface ToolHost {
   /** Start three-way proofreading of the video's lines (pictures: files or folders). */
   proofread(job: LiveJob, images?: string[]): ProofState
   proofreadState(job: LiveJob): ProofState
+  /** Proofread from a reference text (stenographer's or official transcript) against the sound and pictures. */
+  reference(job: LiveJob, text: string, images?: string[]): RefState
+  referenceState(job: LiveJob): RefState
   dataDir: string
 }
 
@@ -121,6 +125,33 @@ export function registerTools(ctx: Context, host: ToolHost): void {
           status: st.status, stage: st.stage, done: st.done, total: st.total, model: st.model, pictures: st.images.length, error: st.error,
           changes: st.changes.filter(c => !c.undone).map(c => ({ at: CLOCK(c.start), before: c.before, after: c.after, why: c.why })),
           changeList: `${job.summary().dir}/proofread.md`,
+        }
+      },
+    }),
+    define({
+      name: 'live_reference_proofread',
+      description: 'Make the transcript of the open video from a reference text (a stenographer\'s notes or an official transcript, .txt/.md file): the reference is the base, checked against the recording and the event photos — homophones and names fixed, words and whole sentences the reference missed put back, unclear parts left as in the reference. Use this when the recording is noisy (a talk recorded from the audience) and a human transcript exists. Returns the change list (from → to, basis, confidence); the timed transcript can then replace the subtitles in the Proofread tab, or be exported. Runs in the background: call again with action "status". Needs a Google Gemini key.',
+      params: {
+        action: { type: 'string', enum: ['start', 'status'], description: '"start" (default) or "status"' },
+        file: { type: 'string', description: 'The reference text file (.txt or .md), absolute path or ~/…' },
+        images: { type: 'array', items: { type: 'string' }, description: 'Picture files or folders from the event (slides, name cards)' },
+      },
+      title: a => (a.action === 'status' ? 'Reference proofreading status' : 'Proofread from a reference text'),
+      kind: 'edit',
+      async execute(a, sid) {
+        const job = need(sid)
+        let st: RefState
+        if (a.action === 'status') st = host.referenceState(job)
+        else {
+          const path = String(a.file ?? '').replace(/^~(?=\/)/, process.env.HOME ?? '~')
+          if (!path) throw new Error('file is required')
+          const { readFileSync } = await import('node:fs')
+          st = host.reference(job, readFileSync(path, 'utf8'), Array.isArray(a.images) ? (a.images as unknown[]).map(String) : undefined)
+        }
+        return {
+          status: st.status, done: st.done, total: st.total, model: st.model, error: st.error, lines: st.lines.length,
+          changes: st.changes.slice(0, 300), changeList: `${job.summary().dir}/reference-changes.md`,
+          export: 'In the Proofread tab: replace the subtitles, or download the transcript (with or without times).',
         }
       },
     }),

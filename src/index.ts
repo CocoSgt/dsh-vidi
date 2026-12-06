@@ -13,6 +13,7 @@ import z from '@deepseek-ai/schemastery'
 import { checkDeps } from './deps.ts'
 import { ensureBrewPath, Setup } from './setup.ts'
 import { changesMarkdown, Proofreader } from './proofread.ts'
+import { ReferenceProof } from './reference.ts'
 import { exportCues, type ExportFormat } from './export.ts'
 import { Glossary } from './glossary.ts'
 import { LiveJob, openedAt } from './job.ts'
@@ -321,6 +322,32 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  /** Reference-text proofreading, one per video (it uses the pictures chosen for proofreading). */
+  const references = new Map<string, ReferenceProof>()
+  const referenceFor = (job: LiveJob): ReferenceProof => {
+    let rp = references.get(job.id)
+    if (!rp) {
+      const dir = job.summary().dir
+      rp = new ReferenceProof({
+        id: job.id, get title() { return job.title ?? job.id }, dir: () => dir, media: () => job.mediaPath(),
+        duration: () => job.summary().duration ?? job.duration, glossaryText: () => job.glossaryText(),
+        addUsage: (p, m, u) => job.addUsage(p, m, u), pictures: () => proofreaderFor(job).pictures(),
+        replaceCues: lines => job.replaceCues(lines), restoreCues: () => job.restoreCues(),
+      }, {
+        key: () => keys.get('gemini'),
+        model: async () => {
+          const want = config.proofreadModel
+          if (want !== 'large' && want !== 'auto') return want
+          return pickGeminiModel(keys.get('gemini')!, want)
+        },
+        log,
+        onState: s => job.emit('reference', s),
+      })
+      references.set(job.id, rp)
+    }
+    return rp
+  }
+
   /** One proofreader per video (its state is kept in the video's folder). */
   const proofreaders = new Map<string, Proofreader>()
   const proofreaderFor = (job: LiveJob): Proofreader => {
@@ -600,6 +627,8 @@ export function apply(ctx: Context, config: Config): void {
             ...SERVICES.map(s => ({ id: s.id, vendor: s.id === 'gemini-large' ? 'gemini-large' : s.key, model: s.modelLabel ?? s.model, label: s.label, online: true, region: s.region, ready: keys.info(s.key).set, key: keys.info(s.key), keyUrl: s.keyUrl })),
           ],
           defaultEngine: defaultEngine(),
+          // Subtitle choices last used (the page starts with them): engine, spoken language, mode.
+          last: prefs().last ? lastOptions() : undefined,
           keysShared: !!keys.creds,
         })
       }
@@ -828,6 +857,15 @@ export function apply(ctx: Context, config: Config): void {
             const m = b.subsModel as { provider?: unknown; model?: unknown }
             if (typeof m.provider === 'string' && typeof m.model === 'string') savePrefs({ subsModel: { provider: m.provider, model: m.model } })
           }
+          // { last: { provider?, srcLang?, mode? } }: a choice made on the page, kept as the last used.
+          if (b.last && typeof b.last === 'object') {
+            const l = b.last as Record<string, unknown>
+            const next = { ...lastOptions() }
+            if (typeof l.provider === 'string' && service(l.provider)) next.provider = l.provider
+            if (typeof l.srcLang === 'string' && l.srcLang.length <= 12) next.srcLang = l.srcLang
+            if (typeof l.mode === 'string') next.mode = modeOf(l.mode)
+            savePrefs({ last: next })
+          }
           const ok = ['auto', 'none', ...installedBrowsers().map(x => x.id)]
           if (typeof b.cookies === 'string' && ok.includes(b.cookies)) writeFileSync(settingsFile, JSON.stringify({ ...prefs(), cookies: b.cookies }, null, 2))
         }
@@ -1007,6 +1045,35 @@ export function apply(ctx: Context, config: Config): void {
         await new Promise<void>((ok, fail) => { const w = createWriteStream(path); req.pipe(w); w.on('finish', ok); w.on('error', fail); req.on('error', fail) })
         return send(res, 200, { path, bytes: statSync(path).size })
       }
+      if (route.startsWith('reference')) {
+        // Proofreading from a reference text (a stenographer's or official transcript). GET reference: state;
+        // GET reference/text: the text; GET reference/export?format&times=0: the transcript; GET reference/changes.
+        // POST reference { jobId, action: 'text', text } | 'start' | 'stop' | 'apply' (in place of the subtitles) | 'restore'.
+        const b = req.method === 'POST' ? await readJson(req) : {}
+        const job = jobs.get(String(b.jobId ?? url.searchParams.get('jobId') ?? ''))
+        if (!job) return send(res, 404, { error: 'no such job' })
+        const rp = referenceFor(job)
+        const file = (body: string, name: string, type: string) => {
+          res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store' })
+          res.end(body)
+        }
+        if (route === 'reference/text') return send(res, 200, { text: rp.reference() })
+        if (route === 'reference/changes') return file(rp.changesMarkdown(), `${job.id}.reference-changes.md`, 'text/markdown')
+        if (route === 'reference/export') {
+          const format = (['srt', 'vtt', 'txt', 'md'].includes(url.searchParams.get('format') ?? '') ? url.searchParams.get('format') : 'md') as ExportFormat
+          const times = url.searchParams.get('times') !== '0'
+          return file(rp.export(format, times), `${job.id}.reference${times ? '' : '.notime'}.${format}`, MIME['.' + format]?.split(';')[0] ?? 'text/plain')
+        }
+        if (req.method !== 'POST') return send(res, 200, rp.state)
+        try {
+          if (b.action === 'text') return send(res, 200, rp.setReference(String(b.text ?? '')))
+          if (b.action === 'stop') { rp.stop(); return send(res, 200, rp.state) }
+          if (b.action === 'apply') return send(res, rp.apply() ? 200 : 400, rp.state)
+          if (b.action === 'restore') return send(res, rp.undoApply() ? 200 : 400, rp.state)
+          await keys.refresh()
+          return send(res, 200, rp.start())
+        } catch (err) { return send(res, 400, { ...rp.state, error: (err as Error).message }) }
+      }
       if (route === 'proofread' || route === 'proofread/changes') {
         // Three-way proofreading. GET: state ({ jobId }). POST { jobId, action: 'start', images?, from? } | 'stop' |
         // 'images' (choose pictures: files or folders) | 'undo' (id). GET proofread/changes: the change list as Markdown.
@@ -1091,6 +1158,8 @@ export function apply(ctx: Context, config: Config): void {
     dataDir: config.dataDir,
     proofread: (job, images) => { void keys.refresh(); return proofreaderFor(job).start({ images }) },
     proofreadState: job => proofreaderFor(job).view(),
+    reference: (job, text, images) => { void keys.refresh(); if (images) proofreaderFor(job).setImages(images); referenceFor(job).setReference(text); return referenceFor(job).start() },
+    referenceState: job => referenceFor(job).state,
     jobFor: sid => jobForConversation(sid),
     open: async (sid, target) => {
       await disarm()

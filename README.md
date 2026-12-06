@@ -48,6 +48,8 @@ Online transcription uses the model providers you have set up in DSH (Models pag
 
 After transcribing, the **Proofread** tab (next to Subtitles and Terms) checks the lines against the sound and photos from the event (slides, name cards): choose pictures or give a folder, then **Proofread**. It runs about 90 s at a time: each stretch goes to Gemini (gemini-4-carbon by default; setting `proofreadModel`) with its own sound, the pictures closest to it and its lines. Names, terms and numbers are spelled as on the pictures, misheard words fixed from the sound. Every change is listed (before → after, why) with a way back, and can be downloaded as Markdown (`proofread.md` in the video's folder). In the chat: tool `live_proofread`. Needs a Google key.
 
+**From a reference text**: when the recording is too noisy but a stenographer's or official transcript exists, paste or import it (.txt/.md) in the Proofread tab under "From a reference text". That text is the base, checked against the recording and the pictures: homophones and names fixed, words and whole sentences it missed put back, unclear parts left as written, nothing guessed. The result is a timed transcript with a change list (from → to, basis, confidence); it can replace the subtitles (and be put back) or be downloaded with or without timestamps. On the 26-minute MiniMax talk it took about 11 minutes. Chat tool: `live_reference_proofread`.
+
 Markdown and text transcripts can be downloaded with or without timestamps.
 
 ## Restreaming

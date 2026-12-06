@@ -243,6 +243,15 @@ export class Proofreader {
   }
 
   /** A picture, made small enough to send (long side 1600 px, JPEG); kept in the video's folder. */
+  /** The chosen pictures, made small enough to send (for reference proofreading). */
+  async pictures(): Promise<{ name: string; mime: string; data: Buffer }[]> {
+    const out: { name: string; mime: string; data: Buffer }[] = []
+    for (const [i, f] of this.state.images.entries()) {
+      try { out.push({ name: basename(f), ...await this.picture(f, i) }) } catch {}
+    }
+    return out
+  }
+
   private async picture(file: string, i: number): Promise<{ mime: string; data: Buffer }> {
     const dir = join(this.job.dir(), 'proofread')
     mkdirSync(dir, { recursive: true })

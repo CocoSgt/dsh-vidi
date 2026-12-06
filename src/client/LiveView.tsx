@@ -264,11 +264,14 @@ export function LiveView(props: LiveViewInjected) {
   // Live subtitles: the site's own (no delay), real-time (seconds behind) or polished (a minute or two behind, the default).
   // ('site' was the old name of 'live'.)
   const [mode, setModeRaw] = useState<LiveMode>(() => { const m = store.get('mode', 'polished') as string; return m === 'site' ? 'live' : (m as LiveMode) })
-  const setMode = (m: LiveMode) => { setModeRaw(m); store.set('mode', m) }
+  // The subtitle choices made here are also the host's "last used" (tools, and the next page, start with them).
+  const remember = (last: Record<string, unknown>) => { void post('settings', { last }).catch(() => {}) }
+  const setMode = (m: LiveMode) => { setModeRaw(m); store.set('mode', m); remember({ mode: m }) }
   // (An engine saved before recognition went online only — 'local' — is replaced once the engine list arrives.)
   const [engine, setEngineRaw] = useState<string>(() => { const e = store.get<string>('engine', ''); return e === 'local' ? '' : e })
-  const setEngine = (e: string) => { setEngineRaw(e); store.set('engine', e) }
-  const [spoken, setSpoken] = useState('auto')
+  const setEngine = (e: string) => { setEngineRaw(e); store.set('engine', e); remember({ provider: e }) }
+  const [spoken, setSpokenRaw] = useState('auto')
+  const setSpoken = (l: string) => { setSpokenRaw(l); remember({ srcLang: l }) }
   const [login, setLoginRaw] = useState('auto')
   const [browsers, setBrowsers] = useState<Browser[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
@@ -375,11 +378,16 @@ export function LiveView(props: LiveViewInjected) {
       // An online service with a key, unless the user already chose one that still exists.
       const ids = (d.providers ?? []).map((p: Provider) => p.id)
       if (d.defaultEngine) setDefaultEngine(d.defaultEngine)
+      // The host's last-used choices come first (they also change when a tool or another window starts subtitles);
+      // this page's own memory only when the host has none.
+      const last = d.last as { provider?: string; srcLang?: string; mode?: string } | undefined
       setEngineRaw(prev => {
-        const next = prev && ids.includes(prev) ? prev : (d.defaultEngine || 'openai')
+        const next = last?.provider && ids.includes(last.provider) ? last.provider : prev && ids.includes(prev) ? prev : (d.defaultEngine || 'openai')
         if (next !== prev) store.set('engine', next)
         return next
       })
+      if (last?.srcLang) setSpokenRaw(last.srcLang)
+      if (last?.mode === 'live' || last?.mode === 'realtime' || last?.mode === 'polished') { setModeRaw(last.mode); store.set('mode', last.mode) }
     }).catch(() => {})
   }, [])
   useEffect(() => {

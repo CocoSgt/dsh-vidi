@@ -682,6 +682,8 @@ body > .dshl-menu { z-index: 2147483002; }
 
 /* Glossary (kept by the model) */
 .dshl-proof { gap: 14px; }
+.dshl-proof textarea.ref { width: 100%; min-height: 120px; max-height: 260px; resize: vertical; padding: 8px; border: 1px solid var(--line, #e5e4df); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; line-height: 1.55; box-sizing: border-box; }
+.dshl-proof .row { flex-wrap: wrap; }
 .dshl-proof .note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .dshl-proof .grp { display: grid; gap: 8px; }
 .dshl-proof .cap { display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 12px; font-weight: 550; }
