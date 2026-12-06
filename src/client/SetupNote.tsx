@@ -6,12 +6,12 @@ interface Step { id: string; state: 'wait' | 'run' | 'done' | 'fail' | 'skip'; d
 interface SetupState { running: boolean; steps: Step[]; error?: string; brewInstall?: string; finishedAt?: number }
 
 /**
- * "Install first" with a one-click install: Vidi installs the missing tools through Homebrew and
- * downloads the subtitle model, showing each step as it goes. Without Homebrew it gives the one line
+ * "Install first" with a one-click install: Vidi installs the missing tools (yt-dlp, ffmpeg) through
+ * Homebrew, showing each step as it goes. Without Homebrew it gives the one line
  * to paste into Terminal (that needs the computer's password, so it cannot be done from here).
  */
-export function SetupNote(props: { missing: Dep[]; local: boolean; t: (k: LiveKey) => string; onDone: () => void }) {
-  const { missing, local, t, onDone } = props
+export function SetupNote(props: { missing: Dep[]; t: (k: LiveKey) => string; onDone: () => void }) {
+  const { missing, t, onDone } = props
   const [st, setSt] = useState<SetupState | null>(null)
   const [copied, setCopied] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -38,14 +38,14 @@ export function SetupNote(props: { missing: Dep[]; local: boolean; t: (k: LiveKe
 
   const start = () => {
     setSt({ running: true, steps: [] })
-    fetch('/live/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ local }) })
+    fetch('/live/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
       .then(r => r.json()).then((s: SetupState) => { setSt(s); was.current = s.running; poll() })
       .catch(() => setSt({ running: false, steps: [], error: t('setup.failed') }))
   }
 
   const running = !!st?.running
   const failed = !running && !!st?.error
-  const label = (id: string) => id === 'model' ? t('setup.model') : id === 'whisper-server' ? 'whisper-cpp' : id
+  const label = (id: string) => id
   const state = (s: Step) => s.state === 'run' ? (s.detail ?? t('setup.running')) : s.state === 'done' ? t('setup.done')
     : s.state === 'fail' ? (s.detail ?? t('setup.failed')) : t('setup.wait')
 
@@ -54,7 +54,7 @@ export function SetupNote(props: { missing: Dep[]; local: boolean; t: (k: LiveKe
       <div className="row">
         <span>{t('note.install')}</span>
         {!running && missing.map(d => <code key={d.name}>{d.hint}</code>)}
-        <button className="dshl-btn small primary" disabled={running} onClick={start} title={local ? t('setup.tip') : undefined}>
+        <button className="dshl-btn small primary" disabled={running} onClick={start} data-tip={t('setup.tip')}>
           {running ? t('setup.installing') : failed ? t('setup.retry') : t('setup.go')}
         </button>
       </div>
@@ -64,7 +64,6 @@ export function SetupNote(props: { missing: Dep[]; local: boolean; t: (k: LiveKe
             <li key={s.id} className={s.state}>
               <b>{label(s.id)}</b>
               <span className="detail">{state(s)}</span>
-              {s.id === 'model' && s.state === 'run' && s.pct !== undefined && <span className="bar"><i style={{ width: `${s.pct}%` }} /></span>}
             </li>
           ))}
         </ul>

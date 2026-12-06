@@ -1,10 +1,10 @@
 import type { ProviderCue, SpeechProvider } from '../types.ts'
-import { pcmToWav } from '../whisper.ts'
+import { pcmToWav } from '../audio.ts'
 import { PauseChunker, type Chunk } from './chunker.ts'
 
-/** What turns one chunk of speech into text: the local whisper server or an online service. */
+/** What turns one chunk of speech into text: an online speech service. */
 export interface ChunkEngine {
-  /** Engine id, used for usage and logs ('local', 'gemini', 'groq'…). */
+  /** Engine id, used for usage and logs ('gemini', 'groq'…). */
   name: string
   acquire?(): Promise<unknown>
   release?(): void
@@ -62,7 +62,7 @@ export function splitTimed(text: string, start: number, end: number): { start: n
 
 /**
  * Chunked recognition: cuts the audio at short pauses and transcribes each
- * chunk with the engine (the resident whisper-server, or an online service),
+ * chunk with an online engine,
  * strictly in order; the previous text and the glossary ride along as prompt
  * for continuity.
  */

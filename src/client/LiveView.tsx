@@ -264,12 +264,15 @@ export function LiveView(props: LiveViewInjected) {
   // ('site' was the old name of 'live'.)
   const [mode, setModeRaw] = useState<LiveMode>(() => { const m = store.get('mode', 'polished') as string; return m === 'site' ? 'live' : (m as LiveMode) })
   const setMode = (m: LiveMode) => { setModeRaw(m); store.set('mode', m) }
-  const [engine, setEngineRaw] = useState<string>(() => store.get('engine', ''))
+  // (An engine saved before recognition went online only — 'local' — is replaced once the engine list arrives.)
+  const [engine, setEngineRaw] = useState<string>(() => { const e = store.get<string>('engine', ''); return e === 'local' ? '' : e })
   const setEngine = (e: string) => { setEngineRaw(e); store.set('engine', e) }
   const [spoken, setSpoken] = useState('auto')
   const [login, setLoginRaw] = useState('auto')
   const [browsers, setBrowsers] = useState<Browser[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
+  /** The host's pick when nothing was chosen: OpenAI with a key, else Gemini, else the first service with a key. */
+  const [defaultEngine, setDefaultEngine] = useState('openai')
   const [keysShared, setKeysShared] = useState(false)
   const engineName = (id: string) => engineLabel(t, id)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -353,9 +356,10 @@ export function LiveView(props: LiveViewInjected) {
   // Only the picture changes: the subtitle list keeps the lines made here. (A video without subtitles of its own keeps them on screen too.)
   const screenLines = siteOnly && siteBest ? (lines.some(l => l.startsWith('site:')) ? lines.filter(l => l.startsWith('site:')) : [siteBest]) : lines
   const shownLines = lines
-  /** The chosen recognition, or — when it can't run here (no key, not installed) — the first one that can. */
+  /** The chosen recognition (an online service), or — when it can't run here (no key) — the first one that can. */
+  const chosenEngine = () => engine && (!providers.length || providers.some(x => x.id === engine)) ? engine : defaultEngine
   const usableEngine = () => {
-    const want = engine || 'local'
+    const want = chosenEngine()
     const p = providers.find(x => x.id === want)
     return !p || p.ready ? want : (providers.find(x => x.ready)?.id ?? want)
   }
@@ -367,8 +371,14 @@ export function LiveView(props: LiveViewInjected) {
       setDeps(d.deps ?? []); setLangs(d.langs ?? {}); setHasTranslator(!!d.translator)
       if (d.dataDir) setJobsDir(`${d.dataDir}/jobs`)
       setProviders(d.providers ?? []); setKeysShared(!!d.keysShared)
-      // This computer when it can, else an online service with a key — unless the user already chose.
-      setEngineRaw(prev => prev || d.defaultEngine || 'local')
+      // An online service with a key, unless the user already chose one that still exists.
+      const ids = (d.providers ?? []).map((p: Provider) => p.id)
+      if (d.defaultEngine) setDefaultEngine(d.defaultEngine)
+      setEngineRaw(prev => {
+        const next = prev && ids.includes(prev) ? prev : (d.defaultEngine || 'openai')
+        if (next !== prev) store.set('engine', next)
+        return next
+      })
     }).catch(() => {})
   }, [])
   useEffect(() => {
@@ -543,7 +553,7 @@ export function LiveView(props: LiveViewInjected) {
     if (!job) return
     setError('')
     const p = providers.find(x => x.id === usableEngine())
-    if (p && !p.ready) { setSettingsOpen(true); setError(t(p.online ? 'set.key.needed' : 'set.local.needed').replace('{s}', engineName(p.id))); return }
+    if (p && !p.ready) { setSettingsOpen(true); setError(t('set.key.needed').replace('{s}', engineName(p.id))); return }
     try { setJob(await post('subs', { ...options(), ...(withMode ? { mode: withMode } : {}), jobId: job.id, action: 'start', from })) } catch (e) { setError((e as Error).message) }
   }
   const pauseSubs = async () => { if (job) setJob(await post('subs', { jobId: job.id, action: 'pause' }).catch(() => job)) }
@@ -727,7 +737,7 @@ export function LiveView(props: LiveViewInjected) {
     t(`st.${job.status}` as LiveKey)
   const statusDetail = job?.status === 'running' && !job.message && !job.vod ? CLOCK(Math.max(0, (tick - job.startedAt) / 1000)) : ''
 
-  const missing = deps.filter(d => !d.ok && (d.name === 'ffmpeg' || (d.name === 'yt-dlp') || ((engine || 'local') === 'local' && d.name.startsWith('whisper'))))
+  const missing = deps.filter(d => !d.ok && (d.name === 'ffmpeg' || d.name === 'yt-dlp'))
   const needsModel = !hasTranslator && shownLines.some(l => l !== 'src')
 
   // A failure that recorded nothing (a blocked camera, a dead link) stays on the start page with its message.
@@ -947,12 +957,10 @@ export function LiveView(props: LiveViewInjected) {
   // Live notes under the player: no site subtitles in no-delay mode; subtitles behind the picture; transcription slower than the stream.
   const live = !!job && job.status === 'running' && !job.vod
   const slow = live && behindRec !== null
-  const engineNow = providers.find(x => x.id === usableEngine())
   const liveNote = siteOnly && job && job.status !== 'resolving' && !(job.site?.length) ? (
     <div className="dshl-lag"><span>{t('site.none')}</span><button className="dshl-link" onClick={() => changeMode('polished')}>{t('site.switch')}</button></div>
   ) : slow ? (
-    <div className="dshl-lag warn"><span>{t(engineNow && !engineNow.online ? 'lag.slowLocal' : 'lag.slow').replace('{s}', String(Math.round(behindRec!)))}</span>
-      {engineNow && !engineNow.online && <button className="dshl-link" onClick={() => setSettingsOpen(true)}>{t('lag.settings')}</button>}</div>
+    <div className="dshl-lag warn"><span>{t('lag.slow').replace('{s}', String(Math.round(behindRec!)))}</span></div>
   ) : null
 
   // Where the video comes from and how: in the middle of the empty page, in the top bar once a video is open.
@@ -986,7 +994,7 @@ export function LiveView(props: LiveViewInjected) {
           <span>{t(armed?.rtmp ? 'src.push.bar' : active ? 'src.push.busy' : 'src.push.wait')}</span>
         </div>
       )}
-      <Settings engine={engine || 'local'} onEngine={setEngine}
+      <Settings engine={chosenEngine()} onEngine={setEngine}
         login={login} onLogin={chooseLogin} browsers={browsers} providers={providers} shared={keysShared} name={engineName}
         onKey={(id, k) => { setProviders(ps => ps.map(p => p.id === id ? { ...p, key: k, ready: k.set } : p)); if (k.set) setError('') }}
         open={settingsOpen} onOpen={setSettingsOpen} update={update} onCheckUpdate={checkUpdate} t={t} />
@@ -1012,7 +1020,7 @@ export function LiveView(props: LiveViewInjected) {
         </header>
       )}
 
-      {missing.length > 0 && <SetupNote missing={missing} local={(engine || 'local') === 'local'} t={t} onDone={loadDeps} />}
+      {missing.length > 0 && <SetupNote missing={missing} t={t} onDone={loadDeps} />}
       {needsModel && <div className="dshl-note">{t('note.noModel')}</div>}
       {accessIssue && (
         <div className="dshl-note warn"><span>{t('dev.denied').replace('{d}', accessIssue.map(k => t(`dev.k.${k}` as LiveKey)).join(t('dev.and')))}</span>

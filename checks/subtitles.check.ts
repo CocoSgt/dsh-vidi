@@ -81,7 +81,7 @@ function job(play: Play) {
   const dir = mkdtempSync(join(tmpdir(), 'vidi-check-'))
   const logs: string[] = []
   const glossary = new Glossary(join(dir, 'glossary.json'), ['zh'], () => {}, () => {}, '')
-  const j = new LiveJob('check', { source: 'file', url: 'x', mode: 'polished', srcLang: 'en', tgtLangs: ['zh'], provider: 'local' } as never, {
+  const j = new LiveJob('check', { source: 'file', url: 'x', mode: 'polished', srcLang: 'en', tgtLangs: ['zh'], provider: 'openai' } as never, {
     dir, makeProvider: () => { throw new Error('none') }, translator: new Translator(() => play.handle), llm: () => play.handle,
     usage: new UsageMeter(() => {}), glossary, log: (m: string) => logs.push(m),
   } as never)

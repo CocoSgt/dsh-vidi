@@ -13,7 +13,7 @@ export interface ModelUsage {
 
 export interface UsageSummary {
   models: ModelUsage[]
-  /** Seconds of audio recognised, per engine ('local', 'openai'). */
+  /** Seconds of audio recognised, per engine ('openai', 'gemini'…). */
   audio: Record<string, number>
   total: number
 }

@@ -30,15 +30,14 @@ Needs DSH 0.2.2 or later.
 |---|---|---|
 | ffmpeg | playing, recording, frames, clips | `brew install ffmpeg` |
 | yt-dlp | site videos | `brew install yt-dlp` |
-| whisper.cpp (optional) | transcription on this computer | `brew install whisper-cpp`, then put `ggml-large-v3-turbo-q5_0.bin` in `~/.dsh/live/models/` |
 
-Without whisper.cpp, pick an online service as the transcription model in settings.
+Transcription is online: it needs a key for one speech service (OpenAI, Google Gemini, …), usually the one already set up on DSH's Models page.
 
 ## Two models
 
 Set separately under the gear:
 
-- **Transcription**: speech to text. Whisper on this computer by default; or OpenAI, Google Gemini, Groq, SiliconFlow, Zhipu GLM.
+- **Transcription**: speech to text, online. OpenAI by default (Google Gemini when there is no OpenAI key); or Groq, SiliconFlow, Zhipu GLM and others. Gemini also offers a large model (gemini-4-carbon) for noisy rooms, such as a talk recorded from the audience: slower and dearer, but it keeps to the speaker and marks what it cannot make out instead of guessing.
 - **Subtitle model**: polishing, translation, glossary. DeepSeek by default; the list shows every model configured in DSH and marks the ones that read images.
 
 Online transcription uses the model providers you have set up in DSH (Models page) — OpenAI, Google, Groq, SiliconFlow, Zhipu GLM: their key and address work as they are, whatever the key is called. A service DSH doesn't have yet can get a key right on the video page; it is checked, then saved in DSH.

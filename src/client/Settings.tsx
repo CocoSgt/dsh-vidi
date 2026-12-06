@@ -5,7 +5,7 @@ import { Pick } from './Pick.tsx'
 
 export interface KeyInfo { set: boolean; source?: 'dsh' | 'settings' | 'env' | 'page'; ref?: string; hint?: string; provider?: string }
 export interface Browser { id: string; label: string }
-/** A recognition engine: this computer, or an online service with its key. */
+/** A recognition engine: an online service with its key. */
 export interface Provider { id: string; vendor?: string; model?: string; label?: string; online: boolean; region?: 'intl' | 'cn'; ready: boolean; key?: KeyInfo; keyUrl?: string }
 
 /** Who runs a speech engine (engines of one vendor share its key). */
@@ -119,7 +119,7 @@ export function Settings(props: {
   // Transcription: who, then which model; the key belongs to the vendor.
   const vendorName = (v: string) => { const x = t(`vendor.${v}` as LiveKey); return x === `vendor.${v}` ? name(v) : x }
   const vendors = [...new Map(providers.map(p => [vendorOf(p), p])).values()]
-  const curVendor = cur ? vendorOf(cur) : 'local'
+  const curVendor = cur ? vendorOf(cur) : (providers[0] ? vendorOf(providers[0]) : '')
   const vendorEngines = providers.filter(p => vendorOf(p) === curVendor)
 
   useEffect(() => {
@@ -193,12 +193,12 @@ export function Settings(props: {
             <span title={t('set.engine.tip')}>{t('set.engine')}</span>
             <span className="duo">
               <Pick value={curVendor} disabled={disabled} onChange={v => { const first = providers.find(p => vendorOf(p) === v); if (first) onEngine(first.id) }}
-                options={vendors.map(p => ({ value: vendorOf(p), label: vendorName(vendorOf(p)), hint: p.ready ? undefined : t(p.online ? 'set.engine.noKey' : 'set.engine.notInstalled') }))} />
+                options={vendors.map(p => ({ value: vendorOf(p), label: vendorName(vendorOf(p)), hint: p.ready ? undefined : t('set.engine.noKey') }))} />
               <Pick value={engine} disabled={disabled || vendorEngines.length < 2} onChange={onEngine}
                 options={vendorEngines.map((p, i) => ({ value: p.id, label: p.model ?? name(p.id), hint: t(`engine.note.${p.id}` as LiveKey) !== `engine.note.${p.id}` ? t(`engine.note.${p.id}` as LiveKey) : i === 0 && vendorEngines.length > 1 ? t('set.recommended') : undefined }))} />
             </span>
           </div>
-          {cur?.online && (
+          {cur && (
             <div className="srow col">
               <span title={t(shared ? 'set.key.tip.shared' : 'set.key.tip')}>{t('set.key').replace('{s}', vendorName(curVendor))}</span>
               {key.set && !draft && (
@@ -219,7 +219,6 @@ export function Settings(props: {
               </span>
             </div>
           )}
-          {cur && !cur.online && !cur.ready && <div className="srow col"><span className="hint">{t('set.local.missing')}</span></div>}
           <div className="srow col">
             <span title={t('set.model.tip')}>{t('set.model')}</span>
             <span className="duo">

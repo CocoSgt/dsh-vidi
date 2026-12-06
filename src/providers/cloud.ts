@@ -1,5 +1,5 @@
 import type { KeyName } from '../keys.ts'
-import { ISO } from '../whisper.ts'
+import { ISO } from '../audio.ts'
 import type { ChunkEngine } from './local.ts'
 
 /** An online speech service: which key it needs, where to get one, and how it is called. */
@@ -29,6 +29,9 @@ export const SERVICES: CloudService[] = [
   { id: 'openai-translate', key: 'openai', label: 'OpenAI live translation', keyUrl: 'https://platform.openai.com/api-keys', model: 'gpt-realtime-translate', region: 'intl', kind: 'translate' },
   // 'auto' = Gemini 3.5 Transcribe when the key can use it, else the newest Flash.
   { id: 'gemini', key: 'gemini', label: 'Google Gemini', keyUrl: 'https://aistudio.google.com/apikey', model: 'auto', modelLabel: 'gemini-3.5-transcribe', region: 'intl', kind: 'gemini' },
+  // A large general model listening to longer chunks with the context (glossary, the text before): slower and
+  // dearer, but holds up in noisy rooms (a talk recorded from the audience) where the transcribe model drops speech.
+  { id: 'gemini-large', key: 'gemini', label: 'Google Gemini', keyUrl: 'https://aistudio.google.com/apikey', model: 'large', modelLabel: 'gemini-4-carbon', region: 'intl', kind: 'gemini' },
   { id: 'deepgram', key: 'deepgram', label: 'Deepgram', keyUrl: 'https://console.deepgram.com/', model: 'nova-3', region: 'intl', kind: 'deepgram' },
   { id: 'elevenlabs', key: 'elevenlabs', label: 'ElevenLabs', keyUrl: 'https://elevenlabs.io/app/settings/api-keys', model: 'scribe_v2', region: 'intl', kind: 'elevenlabs' },
   { id: 'mistral', key: 'mistral', label: 'Mistral', keyUrl: 'https://console.mistral.ai/api-keys', model: 'voxtral-mini-latest', region: 'intl', kind: 'whisper-api', base: 'https://api.mistral.ai/v1' },
@@ -56,6 +59,10 @@ export function speechServiceOf(id: string, baseURL?: string): KeyName | undefin
 }
 
 const TIMEOUT = 30_000
+/** The large model for hard recordings (Gemini's "large" engine), when the key can use it. */
+export const LARGE_GEMINI = 'gemini-4-carbon'
+/** A large model listening to a long chunk takes longer to answer. */
+const LARGE_TIMEOUT = 90_000
 
 async function fail(r: Response): Promise<never> {
   const body = await r.text().catch(() => '')
@@ -195,12 +202,22 @@ export function volcEngine(resource: string, key: () => string | undefined): Chu
   }
 }
 
-/** Newest Gemini Flash model the key can use (when the setting says "auto"). */
-async function pickGeminiModel(apiKey: string): Promise<string> {
-  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(TIMEOUT) })
+/**
+ * The model to use when the setting says "auto" (the transcribe model the key can use, else the newest Flash)
+ * or "large" (Gemini 4 Carbon, else the newest Pro).
+ */
+async function pickGeminiModel(apiKey: string, want: 'auto' | 'large'): Promise<string> {
+  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=300', { headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(TIMEOUT) })
   if (!r.ok) await fail(r)
   const j = await r.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
   const names = (j.models ?? []).map(m => m.name.replace(/^models\//, ''))
+  if (want === 'large') {
+    if (names.includes(LARGE_GEMINI)) return LARGE_GEMINI
+    const pro = (j.models ?? []).filter(m => m.supportedGenerationMethods?.includes('generateContent')).map(m => m.name.replace(/^models\//, ''))
+      .filter(n => /^gemini-\d+(\.\d+)?-pro(-preview)?$/.test(n))
+      .sort((a, b) => Number(/\d+(\.\d+)?/.exec(b)![0]) - Number(/\d+(\.\d+)?/.exec(a)![0]) || (a.includes('preview') ? 1 : 0) - (b.includes('preview') ? 1 : 0))
+    return pro[0] ?? 'gemini-pro-latest'
+  }
   // The dedicated speech-to-text model when the key has it (Gemini 3.5 Transcribe and later).
   const transcribe = names.filter(n => /^gemini-\d+(\.\d+)?-transcribe$/.test(n)).sort((a, b) => Number(/\d+(\.\d+)?/.exec(b)![0]) - Number(/\d+(\.\d+)?/.exec(a)![0]))
   if (transcribe[0]) return transcribe[0]
@@ -219,7 +236,7 @@ async function pickGeminiModel(apiKey: string): Promise<string> {
  * language. Token usage is reported to the meter.
  */
 export function geminiEngine(model: string, key: () => string | undefined, onUsage: (model: string, u: { inputTokens?: number; outputTokens?: number }) => void, log: (m: string) => void): ChunkEngine {
-  let chosen = model !== 'auto' ? model : ''
+  let chosen = model !== 'auto' && model !== 'large' ? model : ''
   /** Index into the thinking settings tried below (kept once one works). */
   let think = 0
   return {
@@ -227,17 +244,21 @@ export function geminiEngine(model: string, key: () => string | undefined, onUsa
     async acquire() {
       const apiKey = key()
       if (!apiKey) throw new Error('no Google Gemini key')
-      if (!chosen) { chosen = await pickGeminiModel(apiKey); log(`gemini: using ${chosen}`) }
+      if (!chosen) { chosen = await pickGeminiModel(apiKey, model === 'large' ? 'large' : 'auto'); log(`gemini: using ${chosen}`) }
     },
     async transcribe(wav, lang, prompt) {
       const apiKey = key()
       if (!apiKey) throw new Error('no Google Gemini key')
       if (/-transcribe$/.test(chosen)) return transcribeModel(apiKey, chosen, wav, lang, prompt ?? '', onUsage)
+      const unclear = lang === 'zh' ? '[听不清]' : lang === 'auto' ? '[inaudible] (or [听不清] in Chinese)' : '[inaudible]'
       const instruction = [
         'Transcribe the speech in this audio exactly as spoken, in the language spoken (do not translate).',
         lang !== 'auto' ? `The speaker uses language code "${lang}".` : '',
+        // Recordings made in the room (audience phones) carry people talking nearby: they are not the talk.
+        'Transcribe only the main speech (the speaker on stage or the broadcast, e.g. through the venue sound system); ignore chatter near the microphone and background voices.',
+        `Where words cannot be made out, write ${unclear}; never guess or invent words.`,
         'Add normal punctuation. If there is no speech (silence, music, noise), return an empty text.',
-        prompt ? `Context that may help with names and terms (do not copy it): ${prompt.slice(-600)}` : '',
+        prompt ? `Context that may help with names and terms (do not copy it into the text): ${prompt.slice(-1500)}` : '',
         'Reply with JSON: {"lang":"<ISO 639-1 code>","text":"…"}',
       ].filter(Boolean).join('\n')
       // Least thinking the model accepts: models differ, so step down the list on a refusal and remember.
@@ -253,7 +274,7 @@ export function geminiEngine(model: string, key: () => string | undefined, onUsa
           generationConfig: { temperature: 0, responseMimeType: 'application/json', ...(cfg ? { thinkingConfig: cfg } : {}) },
         }
         r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosen)}:generateContent`, {
-          method: 'POST', headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT),
+          method: 'POST', headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(LARGE_TIMEOUT),
         })
         if (r.status === 400 && cfg && /think/i.test(await r.clone().text())) { think++; continue }
         break
@@ -271,7 +292,12 @@ export function geminiEngine(model: string, key: () => string | undefined, onUsa
 
 const BCP47: Record<string, string> = { zh: 'zh-CN', en: 'en-US', ja: 'ja-JP', ko: 'ko-KR', fr: 'fr-FR', de: 'de-DE', es: 'es-ES', pt: 'pt-BR', ru: 'ru-RU', it: 'it-IT' }
 
-/** Gemini's dedicated transcription model (Interactions API): verbatim text, glossary as custom vocabulary. */
+/**
+ * Gemini's dedicated transcription model. It goes through the Interactions API, where the transcription
+ * settings (language, glossary as custom vocabulary, verbatim mode) live. It also answers
+ * generateContent with the audio alone (text in candidates[0].content.parts[0].text, also under
+ * audioTranscription), but there it takes no instruction or JSON mode ("JSON mode is not enabled").
+ */
 async function transcribeModel(apiKey: string, model: string, wav: Buffer, lang: string, prompt: string, onUsage: (model: string, u: { inputTokens?: number; outputTokens?: number }) => void): Promise<{ text: string; lang?: string }> {
   const vocab = termsOf(prompt).slice(0, 100)
   const body = {

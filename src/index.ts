@@ -33,7 +33,6 @@ import { listDevices } from './devices.ts'
 import { accessStatus, askAccess, openPrivacySettings, type AccessKind } from './access.ts'
 import { updateChecker } from './updates.ts'
 import { EventEmitter } from 'node:events'
-import { WhisperServer } from './whisper.ts'
 import { VoiceLibrary, type DubSettings, type SpeakDeps } from './dub.ts'
 import { speak } from './dub.ts'
 import { vendorOf, voiceRoutes } from './voiceroutes.ts'
@@ -60,7 +59,6 @@ export const inject = ['webServer']
 
 export interface Config {
   dataDir: string
-  whisperModel: string
   defaultTargetLang: string
   minChunkSec: number
   maxChunkSec: number
@@ -71,21 +69,22 @@ export interface Config {
   openaiApiKey: string
   openaiModel: string
   geminiModel: string
+  geminiLargeModel: string
 }
 
 export const Config: z<Config> = z.object({
   dataDir: z.string().default(join(homedir(), '.dsh', 'live')).description('Where recordings and subtitles are saved.'),
-  whisperModel: z.string().default(join(homedir(), '.dsh', 'live', 'models', 'ggml-large-v3-turbo-q5_0.bin')).description('whisper.cpp model for local subtitles.'),
   defaultTargetLang: z.string().default('zh').description('Default subtitle translation language.'),
-  minChunkSec: z.number().default(1.6).description('Local provider: shortest chunk (s).'),
-  maxChunkSec: z.number().default(5).description('Local provider: longest chunk before a forced cut (s).'),
+  minChunkSec: z.number().default(1.6).description('OpenAI live transcription: shortest chunk (s), at least 2.'),
+  maxChunkSec: z.number().default(5).description('OpenAI live transcription: longest chunk before a forced cut (s), at least 8.'),
   glossary: z.string().role('textarea').default('').description('Terms to keep consistent, one per line (e.g. "Dots = Dots"). Each stream also builds its own glossary automatically.'),
   rtmpPort: z.number().default(1935).description('Port for incoming RTMP pushes (OBS → rtmp://<this machine>/live).'),
   srtPort: z.number().default(9000).description('Port for incoming SRT pushes.'),
   overlayPort: z.number().default(19380).description('Local port of the subtitle overlay page for OBS (http://127.0.0.1:<port>/overlay).'),
   openaiApiKey: z.string().role('secret').default('').description('OpenAI API key for online subtitles. Usually not needed here: keys saved in DSH (Models page) or on the video page are used.'),
   openaiModel: z.string().default('gpt-live-transcribe').description('OpenAI realtime transcription model.'),
-  geminiModel: z.string().default('auto').description('Gemini model for online subtitles ("auto" picks the newest Flash model your key can use).'),
+  geminiModel: z.string().default('auto').description('Gemini model for online subtitles ("auto" picks Gemini Transcribe, else the newest Flash model your key can use).'),
+  geminiLargeModel: z.string().default('large').description('Gemini large model for hard recordings (noisy rooms): "large" picks gemini-4-carbon, else the newest Pro model your key can use.'),
 }) as never
 
 const MIME: Record<string, string> = {
@@ -119,8 +118,6 @@ export function apply(ctx: Context, config: Config): void {
     if (logger?.info) logger.info(msg); else console.log(`[dsh-vidi] ${msg}`)
     try { appendFileSync(logFile, `${new Date().toISOString()} ${msg}\n`) } catch {}
   }
-  // Encoder window: the longest chunk plus 5 s of room, in 64-frame steps (50 frames = 1 s).
-  const whisper = new WhisperServer(config.whisperModel, log, Math.min(1500, Math.max(256, Math.ceil(((config.maxChunkSec + 5) * 50) / 64) * 64)))
   const jobs = new Map<string, LiveJob>()
   const byConversation = new Map<string, string>()
 
@@ -220,12 +217,15 @@ export function apply(ctx: Context, config: Config): void {
   // Tools from Homebrew are found even when the app was started from the Dock (short PATH).
   ensureBrewPath()
   /** One-click setup of the missing tools and the model (the page's "install" button). */
-  const setup = new Setup(config.whisperModel, log)
-  /** Whether whisper.cpp and its model are installed (checked at start and on each deps request). */
-  let localReady = false
-  void checkDeps(config.whisperModel).then(d => { localReady = d.filter(x => ['ffmpeg', 'whisper-server', 'whisper model'].includes(x.name)).every(x => x.ok) })
-  /** Recognition to use when nothing was chosen: this computer if it can, else the first online service with a key. */
-  const defaultEngine = (): string => localReady ? 'local' : (SERVICES.find(s => keys.get(s.key))?.id ?? 'local')
+  const setup = new Setup(log)
+  /**
+   * Recognition to use when nothing was chosen, and for anything saved before recognition went online only
+   * (provider 'local', the old whisper.cpp on this computer): OpenAI with its key, else Gemini, else the first
+   * online service with a key; with no key at all OpenAI, and the page asks for one.
+   */
+  const defaultEngine = (): string => keys.get('openai') ? 'openai' : keys.get('gemini') ? 'gemini' : (SERVICES.find(s => keys.get(s.key))?.id ?? 'openai')
+  /** An engine id as asked for, or the default when it is not an online service (old 'local', unknown, missing). */
+  const engineOf = (id: unknown): string => typeof id === 'string' && service(id) ? id : defaultEngine()
 
   // Page-level preferences (which browser login to use for video sites).
   const settingsFile = join(config.dataDir, 'settings.json')
@@ -240,7 +240,11 @@ export function apply(ctx: Context, config: Config): void {
     dub?: Partial<DubSettings>
   }
   const prefs = (): Prefs => {
-    try { return { cookies: 'auto', ...JSON.parse(readFileSync(settingsFile, 'utf8')) } } catch { return { cookies: 'auto' } }
+    let p: Prefs
+    try { p = { cookies: 'auto', ...JSON.parse(readFileSync(settingsFile, 'utf8')) } } catch { return { cookies: 'auto' } }
+    // Saved before recognition went online only: the old local engine becomes the default online one.
+    if (p.last && !service(p.last.provider)) p.last = { ...p.last, provider: defaultEngine() }
+    return p
   }
   const savePrefs = (patch: Partial<Prefs>) => { try { writeFileSync(settingsFile, JSON.stringify({ ...prefs(), ...patch }, null, 2)) } catch {} }
   /** Subtitle options last used on the page: tools and commands reuse them. */
@@ -265,8 +269,10 @@ export function apply(ctx: Context, config: Config): void {
   const downloads = new Downloads(join(config.dataDir, 'jobs'), () => prefs().cookies, log)
 
   function makeProvider(opts: JobOptions, glossary: Glossary, usage: UsageMeter, job?: LiveJob): SpeechProvider {
-    const svc = service(opts.provider)
-    if (svc) {
+    // A video started with the old local engine goes on with the default online one.
+    if (!service(opts.provider)) { log(`subtitles: engine '${opts.provider}' is gone, using ${defaultEngine()}`); opts.provider = defaultEngine() }
+    const svc = service(opts.provider)!
+    {
       if (!keys.get(svc.key)) throw new Error(`no ${svc.label} key yet: add one in the video page settings or on the DSH Models page`)
       // In step with the picture: OpenAI's live interpretation, when the subtitle language is one it speaks.
       const target = opts.tgtLangs.find(l => l !== opts.srcLang)
@@ -293,22 +299,19 @@ export function apply(ctx: Context, config: Config): void {
       // Chunk by chunk over the network: longer chunks mean fewer requests (free tiers count them).
       const key = () => keys.get(svc.key)
       const base = keys.bases.get(svc.key) ?? svc.base
-      const engine = svc.kind === 'gemini' ? geminiEngine(config.geminiModel, key, (model, u) => usage.add('gemini', model, u), log)
+      const large = svc.id === 'gemini-large'
+      const engine = svc.kind === 'gemini' ? geminiEngine(large ? config.geminiLargeModel : config.geminiModel, key, (model, u) => usage.add('gemini', model, u), log)
         : svc.kind === 'deepgram' ? deepgramEngine(svc.model, key)
           : svc.kind === 'elevenlabs' ? elevenLabsEngine(svc.model, key)
             : svc.kind === 'dashscope' ? dashscopeEngine(base!, svc.model, key)
               : svc.kind === 'volc' ? volcEngine(svc.model, key)
                 : whisperApiEngine({ ...svc, base }, svc.model, key)
+      // The large model hears more of the talk at once (context through a noisy stretch): longer chunks.
       return new LocalProvider({
-        engine, lang: opts.srcLang === 'auto' ? 'auto' : opts.srcLang, minSec: 3, maxSec: 10,
+        engine, lang: opts.srcLang === 'auto' ? 'auto' : opts.srcLang, minSec: large ? 6 : 3, maxSec: large ? 20 : 10,
         prompt: (start, end) => job ? job.asrHint(start, end, glossary.forAsr()) : (glossary.forAsr() ? `Glossary: ${glossary.forAsr()}.` : ''),
       })
     }
-    return new LocalProvider({
-      engine: { name: 'local', acquire: () => whisper.acquire(), release: () => whisper.release(), transcribe: (wav, lang, prompt) => whisper.transcribe(wav, lang, prompt) },
-      lang: opts.srcLang === 'auto' ? 'auto' : opts.srcLang,
-      minSec: config.minChunkSec, maxSec: config.maxChunkSec, prompt: (start, end) => job ? job.asrHint(start, end, glossary.forAsr()) : (glossary.forAsr() ? `Glossary: ${glossary.forAsr()}.` : ''),
-    })
   }
 
   /** First non-internal IPv4 address, for push instructions shown to the user. */
@@ -552,17 +555,15 @@ export function apply(ctx: Context, config: Config): void {
       if ((route === 'dub' || route.startsWith('dub/') || route === 'voices' || route.startsWith('voices/')) && await voices(route, req, res, url)) return
       if (route === 'overlay') return send(res, 200, { url: `http://127.0.0.1:${config.overlayPort}/overlay`, screen: `http://127.0.0.1:${config.overlayPort}/screen`, screenLan: `http://${lanAddress()}:${config.overlayPort}/screen` })
       if (route === 'setup') {
-        // GET: progress; POST { local }: install what is missing (local = also local subtitles: whisper-cpp and the model).
-        if (req.method === 'POST') { const b = await readJson(req); return send(res, 200, setup.start({ local: b.local !== false })) }
+        // GET: progress; POST: install the missing tools (yt-dlp, ffmpeg).
+        if (req.method === 'POST') return send(res, 200, setup.start())
         return send(res, 200, setup.state())
       }
       if (route === 'deps') {
-        const [deps] = await Promise.all([checkDeps(config.whisperModel), keys.refresh()])
-        localReady = deps.filter(d => ['ffmpeg', 'whisper-server', 'whisper model'].includes(d.name)).every(d => d.ok)
+        const [deps] = await Promise.all([checkDeps(), keys.refresh()])
         return send(res, 200, {
           deps, translator: translator.available, langs: LANGS, defaultTargetLang: config.defaultTargetLang, dataDir: config.dataDir,
           providers: [
-            { id: 'local', vendor: 'local', model: 'whisper-large-v3-turbo', online: false, ready: localReady },
             ...SERVICES.map(s => ({ id: s.id, vendor: s.key, model: s.modelLabel ?? s.model, label: s.label, online: true, region: s.region, ready: keys.info(s.key).set, key: keys.info(s.key), keyUrl: s.keyUrl })),
           ],
           defaultEngine: defaultEngine(),
@@ -591,7 +592,7 @@ export function apply(ctx: Context, config: Config): void {
       if (route === 'start' && req.method === 'POST') {
         const b = await readJson(req)
         if (typeof b.url !== 'string' || !b.url.trim()) return send(res, 400, { error: 'url required' })
-        if (Array.isArray(b.tgtLangs)) savePrefs({ last: { tgtLangs: (b.tgtLangs as unknown[]).map(String).slice(0, 4), srcLang: typeof b.srcLang === 'string' ? b.srcLang : 'auto', provider: typeof b.provider === 'string' ? b.provider : 'local', mode: modeOf(b.mode) } })
+        if (Array.isArray(b.tgtLangs)) savePrefs({ last: { tgtLangs: (b.tgtLangs as unknown[]).map(String).slice(0, 4), srcLang: typeof b.srcLang === 'string' ? b.srcLang : 'auto', provider: engineOf(b.provider), mode: modeOf(b.mode) } })
         const source: SourceKind = b.source === 'push' || b.source === 'file' || b.source === 'device' ? b.source : 'url'
         await disarm()
         const raw = b.url.trim()
@@ -604,7 +605,7 @@ export function apply(ctx: Context, config: Config): void {
           tgtLangs: Array.isArray(b.tgtLangs)
             ? (b.tgtLangs as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 4)
             : [config.defaultTargetLang],
-          provider: typeof b.provider === 'string' ? b.provider : 'local',
+          provider: engineOf(b.provider),
           conversationId: String(b.conversationId ?? 'default'),
         })
         return send(res, 200, job.summary())
@@ -693,7 +694,7 @@ export function apply(ctx: Context, config: Config): void {
           const opts: Partial<JobOptions> = {}
           if (Array.isArray(b.tgtLangs)) opts.tgtLangs = (b.tgtLangs as unknown[]).map(String).slice(0, 4)
           if (typeof b.srcLang === 'string') opts.srcLang = b.srcLang
-          if (typeof b.provider === 'string') opts.provider = b.provider
+          if (typeof b.provider === 'string') opts.provider = engineOf(b.provider)
           if (typeof b.mode === 'string') opts.mode = modeOf(b.mode)
           const svc = opts.provider ? service(opts.provider) : undefined
           if (svc) { await keys.refresh(); if (!keys.get(svc.key)) return send(res, 400, { error: `no ${svc.label} key` }) }
@@ -741,7 +742,7 @@ export function apply(ctx: Context, config: Config): void {
           source: 'push', url: 'rtmp', mode: modeOf(b.mode),
           srcLang: typeof b.srcLang === 'string' ? b.srcLang : 'auto',
           tgtLangs: Array.isArray(b.tgtLangs) ? (b.tgtLangs as unknown[]).map(String).slice(0, 4) : [config.defaultTargetLang],
-          provider: typeof b.provider === 'string' ? b.provider : 'local', conversationId: String(b.conversationId ?? 'default'),
+          provider: engineOf(b.provider), conversationId: String(b.conversationId ?? 'default'),
         }))
       }
       if (route === 'restream/targets') {
@@ -1076,6 +1077,5 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => startOverlay(config.overlayPort, () => [...jobs.values()].filter(j => j.summary().status === 'running').at(-1) ?? [...jobs.values()].at(-1), fn => { bus.on('job', fn); return () => { bus.off('job', fn) } }, log), 'dsh-vidi: subtitle overlay')
   ctx.effect(() => () => {
     for (const job of jobs.values()) void job.close('plugin unloaded')
-    whisper.stop()
   }, 'dsh-vidi: shutdown')
 }

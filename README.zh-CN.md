@@ -30,15 +30,14 @@ DeepSeek Harness 里的视频工具：看直播、视频和播客，同时出任
 |---|---|---|
 | ffmpeg | 播放、录制、截图、剪辑 | `brew install ffmpeg` |
 | yt-dlp | 打开网站视频 | `brew install yt-dlp` |
-| whisper.cpp（可选） | 在本机转写 | `brew install whisper-cpp`，再下载模型 `ggml-large-v3-turbo-q5_0.bin` 到 `~/.dsh/live/models/` |
 
-不装 whisper.cpp 也能用：在设置里把转写模型换成在线服务即可。
+转写走在线服务：需要一个语音服务的密钥（OpenAI、Google Gemini 等），一般直接用 DSH 模型设置里已经配好的。
 
 ## 两个模型
 
 设置（齿轮）里分开配置：
 
-- **转写模型**：把语音转成文字。默认用本机 Whisper；也可以选 OpenAI、Google Gemini、Groq、硅基流动、智谱 GLM。
+- **转写模型**：把语音转成文字，走在线服务。默认 OpenAI（没有 OpenAI 密钥时用 Google Gemini）；也可以选 Groq、硅基流动、智谱 GLM 等。Gemini 还可以选大模型（gemini-4-carbon），适合嘈杂现场，比如在观众席录的演讲：慢一些、贵一些，但只转台上的讲话，听不清的标 [听不清]，不瞎编。
 - **字幕模型**：精修、翻译、整理词表。默认 DeepSeek，列表里是你在 DSH 里配置的所有模型，能看图的会标出来。
 
 在线转写直接用你在 DSH 模型设置里配好的服务商（OpenAI、Google、Groq、硅基流动、智谱 GLM），它们的密钥和地址拿来就用，不管密钥叫什么名字。DSH 里还没配的服务，也可以在视频页里直接填密钥，验证后存进 DSH。
